@@ -1,0 +1,20 @@
+{
+  "name": "ibos-tools",
+  "interface": {
+    "displayName": "iBOS Tools"
+  },
+  "plugins": [
+    {
+      "name": "ibos-daily-departures",
+      "source": {
+        "source": "local",
+        "path": "./plugins/ibos-daily-departures"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Business & Operations"
+    }
+  ]
+}

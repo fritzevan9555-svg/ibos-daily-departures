@@ -1,0 +1,30 @@
+name: Verify plugin
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - name: Verify checked-in package outputs
+        run: |
+          set -- plugins/ibos-daily-departures/dist/ibos.mjs plugins/ibos-daily-departures/THIRD_PARTY_NOTICES.txt
+          git ls-files --error-unmatch -- "$@"
+          git diff --exit-code -- "$@"

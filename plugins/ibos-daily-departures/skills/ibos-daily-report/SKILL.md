@@ -1,0 +1,24 @@
+---
+name: ibos-daily-report
+description: Use when someone wants to connect their iBOS account, read the Jadwal Harian report, or schedule daily iBOS departure reports in Codex.
+---
+
+# iBOS daily departures
+
+Use `list_live_departures` for the user's daily iBOS departures, passenger counts, and capacity. The optional report date is a real calendar date in `YYYY-MM-DD` format and defaults to today in `Asia/Jakarta`. Show the date, departure times in Western Indonesia Time (WIB), routes, displayed passenger counts and capacity, totals, and the source report link. Present capacity and passenger count as shown on the report.
+
+## Connect the account
+
+1. Use a recent Codex desktop app with the plugin installed, Node.js 24 or newer, and [Ego Browser 2.2.1](https://lite.ego.app/) installed and onboarded. Both `node` and `ego-browser` need to be on the PATH used by Codex desktop. Launch or restart the desktop app after installing the plugin.
+2. Have the user open [iBOS](https://ibos.id) in Ego Browser, sign in manually, and check they can open **Jadwal Harian**. Keep credentials and session material in the browser. Switching iBOS accounts means switching the signed-in browser session.
+3. On request, verify the connection with a live report in the current local chat. If sign-in expired, the origin differs, or the report layout cannot be verified, report the failure and have the user sign in again and confirm report access in Ego Browser. Use the fixed iBOS report source through the plugin. Keep business data in the report response or a local file the user requests.
+
+## Schedule only when requested
+
+Verify a live read with `list_live_departures` in the current chat before creating a schedule. Use the desktop scheduler for local execution. Use the run time and timezone the user gave, asking for either value only if it is missing. Use the user's local workspace and save a file only to a user-approved destination. Report the chosen schedule and destination after creating it. Resolve the bundled `dist/ibos.mjs` from the installed plugin directory and include its absolute path in the schedule when local shell access is available. That lets the local run call `node <absolute bundled path> report` if the MCP tool is unavailable in its context. Verify the file exists before including the path.
+
+Example request:
+
+> Every day at 08:00 Asia/Jakarta, run locally in Codex desktop using iBOS Daily Departures. Get today’s WIB report and show the source, total departures, passengers, and capacity. Save a Markdown copy in the local directory I approve. Keep the report local.
+
+The scheduled run uses the same installed plugin and signed-in Ego Browser profile. It needs Codex desktop running and the user's machine awake and online. If the schedule cannot access the local plugin, ask the user to verify the local run environment in the desktop Automations view and that iBOS Daily Departures is enabled in the desktop plugin settings. Offer the report on demand in the local chat.
