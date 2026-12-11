@@ -10,7 +10,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 NAME = 'ibos-daily-departures'
 PLUGIN = Path('plugins') / NAME
-EXPECTED_VERSION = '0.2.0'
+EXPECTED_VERSION = '0.3.0'
 TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 
 
@@ -74,6 +74,10 @@ def main():
             {'name': 'list_live_departures', 'description': 'Read the daily departure report.'},
             {'name': 'list_ibos_admin_sections', 'description': 'Check the admin sections available to your account.'},
             {'name': 'prepare_ibos_trip', 'description': 'Fill an iBOS trip draft for you to review and save.'},
+            {'name': 'browse_ibos_admin', 'description': 'Browse visible records in a standard iBOS admin section.'},
+            {'name': 'inspect_ibos_form', 'description': 'Inspect visible create, edit, or delete forms and their field choices.'},
+            {'name': 'save_ibos_trip', 'description': 'Save a dated trip after approval in the host MCP form.'},
+            {'name': 'apply_ibos_admin_action', 'description': 'Submit a supported create, edit, or single-record delete after approval in the host MCP form.'},
         ],
         'server': {
             'type': 'node',

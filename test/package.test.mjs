@@ -29,7 +29,7 @@ test('marketplace identifies one portable, local plugin', async () => {
   const manifest = await readJson(new URL('plugin.json', plugin));
   assert.equal(manifest.$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
   assert.equal(manifest.name, name);
-  assert.equal(manifest.version, '0.2.0');
+  assert.equal(manifest.version, '0.3.0');
   assert.equal(manifest.extensions['com.openai'].requires_local_executor, true);
   assert.equal(manifest.extensions['com.openai'].interface.displayName, 'iBOS Daily Departures');
   const config = await readJson(new URL('mcp.json', plugin));
@@ -92,7 +92,7 @@ async function syntheticEgoBrowser() {
 }
 
 function testStandaloneBundle(label, prepare) {
-  test(`${label} runs independently and exposes the read-only MCP tool`, { timeout: 10_000 }, async (t) => {
+  test(`${label} runs independently and exposes the expected MCP tools`, { timeout: 10_000 }, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), 'ibos-package-'));
     t.after(() => rm(directory, { recursive: true, force: true }));
     const target = await prepare(directory);
@@ -145,7 +145,15 @@ function testStandaloneBundle(label, prepare) {
     send({ method: 'notifications/initialized' });
     send({ id: 2, method: 'tools/list' });
     const { tools } = await receive(2);
-    assert.deepEqual(tools.map(({ name: toolName }) => toolName), ['list_live_departures', 'list_ibos_admin_sections', 'prepare_ibos_trip']);
+    assert.deepEqual(tools.map(({ name: toolName }) => toolName), [
+      'list_live_departures',
+      'list_ibos_admin_sections',
+      'prepare_ibos_trip',
+      'browse_ibos_admin',
+      'inspect_ibos_form',
+      'save_ibos_trip',
+      'apply_ibos_admin_action',
+    ]);
     const reportTool = tools.find(({ name: toolName }) => toolName === 'list_live_departures');
     const adminTool = tools.find(({ name: toolName }) => toolName === 'list_ibos_admin_sections');
     const tripTool = tools.find(({ name: toolName }) => toolName === 'prepare_ibos_trip');

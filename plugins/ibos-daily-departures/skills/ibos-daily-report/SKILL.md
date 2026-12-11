@@ -1,6 +1,6 @@
 ---
 name: ibos-daily-report
-description: Use when someone wants to connect their iBOS account, work with iBOS admin sections or trip schedules, read Jadwal Harian, or schedule daily reports.
+description: Use when someone wants to connect their iBOS account, prepare or save trips, work with supported iBOS admin records, read Jadwal Harian, or schedule daily reports.
 ---
 
 # iBOS daily departures
@@ -15,9 +15,11 @@ Use `list_live_departures` for the user's daily iBOS departures, passenger count
 
 ## iBOS administration
 
-Use `list_ibos_admin_sections` when the user asks what admin screens their signed-in account can open. A visible section does not establish permission to perform every action on that screen. Use `prepare_ibos_trip` for a single dated departure. Collect the requested date, WIB time, exact route and crew row labels, and optional description. The tool prepares the live form. Ask the user to review the draft, supply any remaining fields, and use **Save** in iBOS. Report the trip as saved only when the user or iBOS confirms it.
+For a single dated departure, collect `date` in YYYY-MM-DD format, `time` in WIB, the exact `route` and `crewRows` option labels, and any optional `description`. Use `save_ibos_trip` when the user asks to save the trip and the host supports MCP form elicitation. For a draft or when the host lacks form approval, use `prepare_ibos_trip` to open the live draft. Ask the user to review it, complete any remaining fields, and press **Save** in iBOS.
 
-For other iBOS operations, when the host provides local browser controls, use the user's signed-in browser and iBOS menus. Identify the requested record and action from the visible site, follow the host's approval and handoff rules, and verify the result in iBOS. Ask for the necessary details when the target or intended change is unclear. If the host has access only to the local MCP tools, use them for the supported workflows and guide the user to the relevant iBOS screen for other actions.
+Use `list_ibos_admin_sections` to discover visible sections. Use `browse_ibos_admin` with a section and optional page to find visible standard admin records. Use `inspect_ibos_form` to read the visible create, edit, or delete form and its field choices. Resolve any ambiguity about the target or proposed changes before calling `apply_ibos_admin_action`. This tool supports standard create, edit, and single-record delete operations within the signed-in account's actual privileges. The signed-in account, role, and form must stay the same through submission. For unsupported custom interfaces, direct the user to the normal iBOS screen.
+
+Each write requires approval for that specific operation in a host-provided MCP form in chat. Regular chat agreement and model-supplied approval flags alone cannot submit a change. Stop the operation if the user declines approval. Report success only after iBOS confirms the change or the user confirms a manual submission. If a network failure leaves the outcome uncertain, check iBOS before retrying.
 
 ## Schedule only when requested
 

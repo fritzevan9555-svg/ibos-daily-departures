@@ -10,7 +10,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / 'scripts/package-release.py'
 NAME = 'ibos-daily-departures'
-VERSION = '0.2.0'
+VERSION = '0.3.0'
 GENERIC_FILES = {
     '.agents/plugins/marketplace.json',
     '.antigravity-plugin/plugin.json',
@@ -86,6 +86,17 @@ class ReleaseTests(unittest.TestCase):
                 bundle = json_entry(mcpb, 'manifest.json')
                 self.assertEqual((bundle['manifest_version'], bundle['name'], bundle['version']), ('0.3', NAME, VERSION))
                 self.assertEqual(bundle['author']['name'], 'fritzevan9555-svg')
+                self.assertEqual([tool['name'] for tool in bundle['tools']], [
+                    'list_live_departures',
+                    'list_ibos_admin_sections',
+                    'prepare_ibos_trip',
+                    'browse_ibos_admin',
+                    'inspect_ibos_form',
+                    'save_ibos_trip',
+                    'apply_ibos_admin_action',
+                ])
+                for tool in bundle['tools']:
+                    self.assertTrue(tool['description'].strip())
                 self.assertEqual(bundle['server'], {
                     'type': 'node', 'entry_point': 'dist/ibos.mjs',
                     'mcp_config': {'command': 'node', 'args': ['${__dirname}/dist/ibos.mjs', 'mcp']},
