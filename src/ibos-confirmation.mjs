@@ -1,7 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
 import { acceptedContent, createRequestStateCodec, inputRequired, inputResponse } from '@modelcontextprotocol/server';
 import { z } from 'zod/v4';
 import { isWorkspaceId, workspaceHandoff } from './ibos-workspace-mcp.mjs';
+import { validDownloadName, validFilePath } from './ibos-workspace-files.mjs';
 
 const lifetimeMs = 4 * 60 * 1000;
 const maximumPending = 100;
@@ -49,15 +51,88 @@ function validValue(value) {
     (Array.isArray(value) && value.length <= 100 && value.every(text));
 }
 
-function validPreview(preview, args, workspace) {
-  return preview && preview.status === 'ok' && validText(preview.account, 256) &&
-    validText(preview.title, 512) && validText(preview.target, 1000) &&
-    validText(preview.fingerprint, 256) && Array.isArray(preview.changes) &&
-    (workspace ? preview.changes.length <= 1 : preview.changes.length === args.fields.length) &&
-    preview.changes.every((change) =>
-      change && typeof change === 'object' && validText(change.label, 512) &&
-      Object.hasOwn(change, 'to') && validValue(change.to) &&
-      (!Object.hasOwn(change, 'from') || validValue(change.from)));
+function validChange(change) {
+  return change && typeof change === 'object' && validText(change.label, 512) &&
+    Object.hasOwn(change, 'to') && validValue(change.to) &&
+    (!Object.hasOwn(change, 'from') || validValue(change.from));
+}
+
+export function bulkLabel(action, index) {
+  const id = action.recordId === undefined ? '' : ` Record ID: ${action.recordId}`;
+  const page = action.page === undefined ? '' : ` Page: ${action.page}`;
+  return `${index + 1}. ${action.operation} ${action.section}${id}${page}`;
+}
+
+export function validPreview(preview, args, workspace = false) {
+  if (preview?.status !== 'ok' || !validText(preview.account, 256) ||
+      !validText(preview.title, 512) || !validText(preview.target, 1000) ||
+      !validText(preview.fingerprint, 256) || !Array.isArray(preview.changes)) return false;
+  if (Array.isArray(args.actions)) {
+    return preview.changes.length === args.actions.length && args.actions.every((action, i) => {
+      const change = preview.changes[i];
+      const row = change?.to;
+      return change?.label === bulkLabel(action, i) && validText(row?.title, 512) &&
+        validText(row.target, 1000) && Array.isArray(row.fields) &&
+        row.fields.length === (action.fields?.length ?? 0) && row.fields.every(validChange);
+    });
+  }
+  return (workspace ? preview.changes.length <= 1 : preview.changes.length === args.fields.length) &&
+    preview.changes.every(validChange);
+}
+
+export const bulkLimit = 12 * 1024;
+export const splitBatch = 'This batch is too large to review exactly. Split it into smaller batches.';
+
+export function bulkApprovalMessage(args, preview) {
+  const lines = [
+    `Review all ${args.actions.length} iBOS actions before approving. Actions run in order without rollback.`,
+    'Site: ibos.id', `Account: ${quote(preview.account)}`, `Purpose: ${quote(args.intent)}`,
+  ];
+  if (args.actions.some(({ section }) => section === '/admin/scheduleview/')) {
+    lines.push('Time zone: WIB (Asia/Jakarta), 24-hour time');
+  }
+  for (const [i, { label, to }] of preview.changes.entries()) {
+    const parts = [label, `Title: ${quote(to.title)}`, `Target: ${quote(to.target)}`];
+    for (const [j, change] of to.fields.entries()) {
+      const { name, value } = args.actions[i].fields[j];
+      const field = { name, label: change.label };
+      if (Object.hasOwn(change, 'from')) field.from = change.from;
+      if (JSON.stringify(value) !== JSON.stringify(change.to)) field.requested = value;
+      field.to = change.to;
+      parts.push(`{${Object.entries(field).map(([key, part]) => `"${key}": ${quote(part)}`).join(', ')}}`);
+    }
+    lines.push(parts.join(' | '));
+  }
+  return lines.join('\n');
+}
+
+// Only expose identifiers from the approved input and known, per-row outcomes.
+export function bulkResult(actions, outcomes) {
+  const items = actions.map(({ section, operation, recordId }, i) => {
+    const item = { index: i + 1, section, operation, outcome: outcomes[i] };
+    if (recordId !== undefined) item.recordId = recordId;
+    return item;
+  });
+  if (outcomes.includes('unknown')) return { status: 'unknown', items, message: unknown };
+  if (outcomes.some((value) => value !== 'success')) {
+    return { status: 'partial', items, message: 'Some actions were rejected or not started. Review each outcome. Completed actions were not rolled back.' };
+  }
+  return { status: 'ok', items };
+}
+
+function safeBulkResult(actions, result) {
+  if (!Array.isArray(result?.items) || result.items.length !== actions.length) return failure(unknown);
+  const outcomes = [];
+  for (const [i, action] of actions.entries()) {
+    const item = result.items[i];
+    if (item?.index !== i + 1 || item.section !== action.section || item.operation !== action.operation ||
+        item.recordId !== action.recordId || !['success', 'rejected', 'unknown', 'not_started'].includes(item.outcome)) return failure(unknown);
+    outcomes.push(item.outcome);
+  }
+  const safe = bulkResult(actions, outcomes);
+  if (safe.status !== result.status) return failure(unknown);
+  return { ...(safe.status === 'ok' ? {} : { isError: true }),
+    content: [{ type: 'text', text: JSON.stringify(safe) }], structuredContent: safe };
 }
 
 function safePathname(value) {
@@ -128,9 +203,11 @@ export function createIbosConfirmation(runAction) {
     const state = ctx.mcpReq.requestState();
     const response = inputResponse(ctx.mcpReq.inputResponses, 'approval');
     const workspace = isWorkspaceId(args.workspaceId);
+    const bulk = Array.isArray(args.actions);
     const snapshot = JSON.stringify(args);
+    if (bulk) args = JSON.parse(snapshot);
     // A trip and a generic create can describe the same operation.
-    const key = snapshot;
+    const key = bulk ? JSON.stringify(args.actions) : snapshot;
     cleanExpired(Date.now());
 
     if (state !== undefined || response.kind !== 'missing' || ctx.mcpReq.inputResponses !== undefined) {
@@ -148,6 +225,7 @@ export function createIbosConfirmation(runAction) {
       try {
         if (signal.aborted) return failure(declined);
         const result = await runAction({ ...JSON.parse(entry.snapshot), phase: 'commit', expectedFingerprint: entry.fingerprint }, { signal });
+        if (bulk) return safeBulkResult(args.actions, result);
         if (workspace) {
           if (result?.status !== 'ok') return failure(Object.hasOwn(workspaceCommitFailures, result?.status)
             ? workspaceCommitFailures[result.status] : workspaceUnknown);
@@ -155,6 +233,16 @@ export function createIbosConfirmation(runAction) {
             status: 'ok',
             message: 'The browser completed the approved UI interaction. Use inspect_ibos_workspace to verify the resulting state before reporting a save or taking another action.',
           };
+          if (args.operation === 'export') {
+            const artifact = result.artifact;
+            if (!validFilePath(artifact?.path) || !validDownloadName(artifact.name) ||
+                !Number.isSafeInteger(artifact.bytes) || artifact.bytes < 0 ||
+                resolve(artifact.path) !== resolve(args.value, artifact.name)) return failure(workspaceUnknown);
+            safeResult.artifact = { path: artifact.path, name: artifact.name, bytes: artifact.bytes };
+            safeResult.message = 'The approved iBOS export was saved locally.';
+          } else if (args.operation === 'upload') {
+            safeResult.message = 'The file was attached. The site may upload it automatically. Inspect iBOS before approving any form submission.';
+          }
           return { content: [{ type: 'text', text: JSON.stringify(safeResult) }], structuredContent: safeResult };
         }
         if (result?.status !== 'ok') {
@@ -179,6 +267,7 @@ export function createIbosConfirmation(runAction) {
     }
 
     if (signal.aborted) return failure(declined);
+    if (bulk && !hasFormCapability(clientCapabilities)) return failure('Bulk actions require a client that supports iBOS approval forms.');
     if (!hasFormCapability(clientCapabilities)) return failure(workspace
       ? `This client cannot present an iBOS approval form. ${workspaceHandoff}`
       : 'This client cannot present an iBOS approval form. Use prepare_ibos_trip for a manual trip handoff.');
@@ -189,9 +278,13 @@ export function createIbosConfirmation(runAction) {
       const preview = await runAction({ ...JSON.parse(snapshot), phase: 'preview' }, { signal });
       if (signal.aborted) return failure(declined);
       if (!validPreview(preview, args, workspace)) {
+        if (bulk) return failure(preview?.status === 'too_large' ? splitBatch :
+          'The complete iBOS batch could not be safely previewed. No approval was requested.');
         if (workspace) return failure(preview?.status === 'handoff' ? workspaceHandoff : workspacePreviewFailed);
         return failure('The iBOS form could not be safely previewed. No approval was requested.');
       }
+      const message = bulk ? bulkApprovalMessage(args, preview) : approvalMessage(args, preview, workspace);
+      if (bulk && Buffer.byteLength(message) > bulkLimit) return failure(splitBatch);
       const expires = Date.now() + lifetimeMs;
       cleanExpired(Date.now());
       if (pending.size >= maximumPending) return failure('The iBOS approval queue is full.');
@@ -207,7 +300,7 @@ export function createIbosConfirmation(runAction) {
           return failure(declined);
         }
         return inputRequired({ requestState, inputRequests: { approval: inputRequired.elicit({
-          message: approvalMessage(args, preview, workspace), requestedSchema,
+          message, requestedSchema,
         }) } });
       } catch {
         remove(id);

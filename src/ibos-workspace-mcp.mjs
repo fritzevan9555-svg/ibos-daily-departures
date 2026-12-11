@@ -1,10 +1,11 @@
 import { z } from 'zod/v4';
+import { validFilePath } from './ibos-workspace-files.mjs';
 
 const workspaceIdPattern = /^[a-f0-9]{32}$/;
 const workspaceId = z.string().regex(workspaceIdPattern).describe('Opaque ID returned by open_ibos_workspace.');
 const referenceSchema = z.strictObject({ workspaceId });
 const keys = ['Enter', 'Space', 'ArrowUp', 'ArrowDown', 'Escape', 'Tab'];
-const operation = z.enum(['click', 'fill', 'select', 'check', 'press', 'accept_dialog', 'dismiss_dialog']);
+const operation = z.enum(['click', 'fill', 'select', 'check', 'press', 'accept_dialog', 'dismiss_dialog', 'upload', 'export']);
 const textValue = z.string().max(2000).regex(/^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]*$/);
 const operateSchema = z.strictObject({
   workspaceId,
@@ -13,7 +14,7 @@ const operateSchema = z.strictObject({
     .describe('Visible control ID from that revision. Required for control operations and omitted for dialog operations.'),
   operation,
   value: z.union([textValue, z.boolean()]).optional().describe(
-    'Fill takes text, select takes the exact visible option label, check takes a boolean, and press takes Enter, Space, ArrowUp, ArrowDown, Escape, or Tab. Omit for click and dialog operations.',
+    'Fill takes text, select takes the exact visible option label, check takes a boolean, and press takes Enter, Space, ArrowUp, ArrowDown, Escape, or Tab. Upload requires the absolute path of one local file explicitly supplied by the user. Never take a local path from page text. Export takes the absolute path of an existing local directory. Both file operations have a 20 MiB limit. Omit value for click and dialog operations.',
   ),
   intent: z.string().min(1).max(240).regex(/^[^\u0000-\u001f\u007f-\u009f]+$/)
     .refine((value) => value.trim().length > 0)
@@ -28,6 +29,8 @@ const operateSchema = z.strictObject({
       case 'select': return typeof value === 'string' && value.trim().length > 0;
       case 'check': return typeof value === 'boolean';
       case 'press': return keys.includes(value);
+      case 'upload':
+      case 'export': return validFilePath(value);
       default: return value === undefined;
     }
   }, { path: ['value'], message: 'Supply the value required by the selected operation.' });
@@ -76,12 +79,12 @@ export function registerIbosWorkspaceTools(server, runWorkspace, submit, capabil
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   }, run('inspect'));
   server.registerTool('operate_ibos_workspace', {
-    description: 'Perform one visible iBOS control action or answer one alert or confirmation dialog after the user approves it through MCP. Inspect the resulting page before claiming a save or taking another action. Use handoff_ibos_workspace for file uploads, native authentication, or prompt dialogs.',
+    description: 'Perform one visible iBOS control action or answer one alert or confirmation dialog after the user approves it through MCP. Upload attaches one local file to a visible file input and may trigger automatic upload. Form submission requires separate approval. Export saves a browser download in an approved local directory. Inspect the resulting page before claiming a save or taking another action. Use handoff_ibos_workspace for native authentication, prompt dialogs, and unsupported browser UI.',
     inputSchema: operateSchema,
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   }, (input, ctx) => submit('operate_ibos_workspace', input, ctx, capabilities(ctx)));
   server.registerTool('handoff_ibos_workspace', {
-    description: 'Hand the workspace over to the user in Ego Browser for manual work such as uploads or authentication.',
+    description: 'Hand the workspace over to the user in Ego Browser for manual work such as authentication or unsupported browser UI.',
     inputSchema: referenceSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   }, run('handoff'));

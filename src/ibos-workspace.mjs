@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { ibosWorkspacePage } from './ibos-workspace-page.mjs';
+import { prepareFile, validDownloadName, validFilePath } from './ibos-workspace-files.mjs';
 
 const runBrowser = promisify(execFile);
 const token = () => randomBytes(16).toString('hex');
@@ -27,6 +28,7 @@ function validInput(input) {
   if (['accept_dialog', 'dismiss_dialog'].includes(operation)) return controlId === undefined && value === undefined;
   if (typeof controlId !== 'string' || !/^c[1-9]\d{0,3}$/.test(controlId)) return false;
   if (operation === 'click') return value === undefined;
+  if (operation === 'upload' || operation === 'export') return validFilePath(value);
   if (operation === 'check') return typeof value === 'boolean';
   if (operation === 'press') return ['Enter', 'Space', 'ArrowUp', 'ArrowDown', 'Escape', 'Tab'].includes(value);
   return ['fill', 'select'].includes(operation) && typeof value === 'string' && value.length <= 2000 &&
@@ -34,7 +36,7 @@ function validInput(input) {
 }
 
 // Serialized into Ego's Node process. Only readPage and the checkbox probe run in the DOM.
-async function browserRound(taskSpace, readPage, { input, entry, spaceId, account, label, nonce, marker }) {
+async function browserRound(taskSpace, readPage, safeName, { input, entry, spaceId, account, label, nonce, marker, stagedPath }) {
   const { createHash } = await import('node:crypto');
   const hash = parts => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
   const { phase, revision, controlId, operation, value, intent, expectedFingerprint } = input;
@@ -65,6 +67,30 @@ async function browserRound(taskSpace, readPage, { input, entry, spaceId, accoun
 
   let task;
   let dispatched = false;
+  async function downloadFile(page, selector) {
+    // A rejected wait must also be handled if the click fails or opens a popup.
+    const observed = page.waitForEvent('download', { timeout: 30000 }).catch(() => null);
+    dispatched = true;
+    const receipt = await page.click(selector, { label: 'Download approved iBOS export' });
+    if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return { status: 'unknown' };
+    if (receipt.popups?.length || receipt.dialog || !firstParty(await page.url()) || (await page.info()).dialog) return handoff;
+    const download = await observed;
+    if (!firstParty(await page.url())) return handoff;
+    if (!download) return { status: 'unknown' };
+    const source = download.url();
+    const name = download.suggestedFilename();
+    const allowed = typeof source === 'string' && firstParty(source.startsWith('blob:') ? source.slice(5) : source);
+    if (!allowed || !safeName(name)) {
+      try { await download.cancel(); } catch { /* The round also discards temporary downloads. */ }
+      return handoff;
+    }
+    await download.saveAs(stagedPath);
+    if (await download.failure?.()) return { status: 'unknown' };
+    if (download.url() !== source || download.suggestedFilename() !== name ||
+        !firstParty(await page.url()) || (await page.info()).dialog) return handoff;
+    return { status: 'ok', performed: 'export', name };
+  }
+
   async function work(page) {
     if (opening) {
       account = await identify(page);
@@ -73,7 +99,10 @@ async function browserRound(taskSpace, readPage, { input, entry, spaceId, accoun
     const url = await page.url();
     if (!firstParty(url)) return opening ? access : handoff;
     if (opening && !atEntry(url)) return access;
-    if (!opening) {
+    // File previews only read the current tab. Commit rechecks the account in
+    // an independent page before marking a control or dispatching anything.
+    const filePreview = phase === 'preview' && (operation === 'upload' || operation === 'export');
+    if (!opening && !filePreview) {
       // Page labels are permanent. Always use the handle Ego actually allocated.
       const probe = await task.newPage();
       let current;
@@ -126,6 +155,8 @@ async function browserRound(taskSpace, readPage, { input, entry, spaceId, accoun
       const marked = await page.evaluate(readPage, { ...target, phase: 'mark', marker, expectedFingerprint: preview.fingerprint });
       if (marked?.status !== 'ok') return { status: marked?.status };
       if (!matches(marked) || await page.url() !== url) return changed;
+      if (operation === 'upload' && marked.kind !== 'file') return changed;
+      if (operation === 'export' && !['button', 'link'].includes(marked.kind)) return changed;
       if (operation === 'check') {
         const checked = await page.evaluate(({ selector, url }) => {
           if (location.href !== url) return null;
@@ -137,11 +168,13 @@ async function browserRound(taskSpace, readPage, { input, entry, spaceId, accoun
       }
     }
     if (await page.url() !== url) return changed;
+    if (operation === 'export') return await downloadFile(page, selector);
     dispatched = true;
     let receipt;
     switch (operation) {
       case 'click':
       case 'check': receipt = await page.click(selector, { label: 'Click approved iBOS control' }); break;
+      case 'upload': receipt = await page.setInputFiles('loc=css:input[type="file"]' + css, [stagedPath]); break;
       case 'fill': receipt = await page.fill(selector, value); break;
       case 'select': receipt = await page.selectOption(selector, { label: value }); break;
       case 'press': receipt = await page.press(selector, value); break;
@@ -190,7 +223,7 @@ async function invoke(execute, config, signal) {
   const prefix = 'IBOS_WORKSPACE_' + token() + ' ';
   const script = `
 const runRound = ${browserRound.toString()};
-const result = await runRound(taskSpace, ${ibosWorkspacePage.toString()}, ${JSON.stringify(config)});
+const result = await runRound(taskSpace, ${ibosWorkspacePage.toString()}, ${validDownloadName.toString()}, ${JSON.stringify(config)});
 console.log(${JSON.stringify(prefix)} + JSON.stringify(result));`;
   const args = ['nodejs', '-e', script];
   const options = { shell: false, encoding: 'utf8', timeout: 45000, maxBuffer: 2 * 1024 * 1024, signal };
@@ -222,6 +255,8 @@ console.log(${JSON.stringify(prefix)} + JSON.stringify(result));`;
 
 export function createIbosWorkspace({ execute = runBrowser } = {}) {
   const sessions = new Map();
+  // Ego manages one shared browser download setting across task spaces.
+  let exporting = false;
   return async function run(input, { signal } = {}) {
     try {
       if (!validInput(input) || signal?.aborted) return invalid;
@@ -229,7 +264,7 @@ export function createIbosWorkspace({ execute = runBrowser } = {}) {
       if (!validInput(input)) return invalid;
     } catch { return invalid; }
 
-    const { phase, expectedFingerprint } = input;
+    const { phase, expectedFingerprint, operation, value } = input;
     const opening = phase === 'open';
     const ending = phase === 'handoff' || phase === 'close';
     const workspaceId = opening ? token() : input.workspaceId;
@@ -243,19 +278,38 @@ export function createIbosWorkspace({ execute = runBrowser } = {}) {
     if (session.busy) return { status: 'busy', message: 'This iBOS workspace is busy.' };
     if (!ending && session.manual) return { status: 'handoff', message: manual };
 
+    const exportCommit = operation === 'export' && phase === 'commit';
+    if (exportCommit && exporting) return { status: 'busy', message: 'Another workspace is downloading a file.' };
+    if (exportCommit) exporting = true;
     session.busy = true;
+    let file;
     try {
       // The MCP layer obtains human approval. Bind its preview to this session and
       // consume it before dispatch, including on timeout or an ambiguous receipt.
-      let nonce;
-      if (phase === 'preview') nonce = token();
+      let pending;
+      if (phase === 'preview') pending = { nonce: token(), operation };
       if (phase === 'commit') {
-        nonce = session.pending.get(expectedFingerprint);
-        if (!nonce) return { status: 'changed' };
+        pending = session.pending.get(expectedFingerprint);
         session.pending.delete(expectedFingerprint);
+        if (!pending || pending.operation !== operation) return { status: 'changed' };
+      }
+      let nonce = pending?.nonce;
+      if (operation === 'upload' || operation === 'export') {
+        if (phase === 'commit' && pending.identity?.path !== value) return { status: 'changed' };
+        try {
+          file = await prepareFile(operation, value, phase === 'commit', pending.identity);
+        } catch {
+          return phase === 'commit' ? { status: 'changed' } : invalid;
+        }
+        // Bind the local identity to the nonce without sending the source
+        // path, destination directory, or file contents to the browser.
+        nonce = createHash('sha256').update(JSON.stringify([nonce, file.identity])).digest('hex');
+        if (phase === 'preview') pending.identity = file.identity;
+        if (signal?.aborted) return invalid;
       }
       const result = await invoke(execute, {
-        input, entry: session.entry, spaceId: session.spaceId, account: session.account,
+        input: file ? { ...input, value: undefined } : input, stagedPath: file?.stagedPath,
+        entry: session.entry, spaceId: session.spaceId, account: session.account,
         label: session.label, nonce, marker: phase === 'commit' ? token() : undefined,
       }, signal);
       if (result.gone) sessions.delete(workspaceId);
@@ -264,7 +318,13 @@ export function createIbosWorkspace({ execute = runBrowser } = {}) {
           session.pending.clear();
           return unknown;
         }
-        if (result.status === 'handoff') return { status: 'handoff', message: manual };
+        if (result.status === 'handoff') {
+          if (exportCommit) {
+            session.pending.clear();
+            session.manual = true;
+          }
+          return { status: 'handoff', message: manual };
+        }
         return { status: result.status, ...(result.message ? { message: result.message } : {}) };
       }
       if (ending) {
@@ -274,8 +334,18 @@ export function createIbosWorkspace({ execute = runBrowser } = {}) {
       if (phase === 'commit') {
         session.pending.clear();
         session.manual = !!result.manual;
+        if (exportCommit) {
+          try {
+            const artifact = await file.publish(result.name);
+            return { status: 'ok', artifact, message: 'The approved iBOS export was saved locally.' };
+          } catch {
+            // The click already happened. A failed local save cannot justify a retry.
+            return unknown;
+          }
+        }
         const action = input.operation.replace('_', ' ');
         const message = result.unchanged ? 'The control was already in the requested state. No click was needed.'
+          : operation === 'upload' ? 'The file was attached. The site may upload it automatically. Form submission requires separate approval.'
           : 'The approved ' + action + ' was performed.';
         const followup = result.manual ? manual : result.dialogPending
           ? 'Inspect the browser dialog and request separate approval to answer it.'
@@ -283,8 +353,9 @@ export function createIbosWorkspace({ execute = runBrowser } = {}) {
         return { status: 'ok', message: message + ' ' + followup };
       }
       if (phase === 'preview') {
+        if (file) result.changes = [{ label: result.target, to: file.change }];
         if (session.pending.size >= 100) session.pending.delete(session.pending.keys().next().value);
-        session.pending.set(result.fingerprint, nonce);
+        session.pending.set(result.fingerprint, pending);
         return result;
       }
       const { spaceId, ...view } = result;
@@ -296,6 +367,10 @@ export function createIbosWorkspace({ execute = runBrowser } = {}) {
       }
       return { ...view, workspaceId };
     } finally {
+      if (file) {
+        try { await file.cleanup(); } catch { /* Never expose local filesystem errors. */ }
+      }
+      if (exportCommit) exporting = false;
       session.busy = false;
       if (opening && !session.spaceId) sessions.delete(workspaceId);
     }

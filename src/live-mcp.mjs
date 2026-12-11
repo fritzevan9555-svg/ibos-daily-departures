@@ -2,10 +2,12 @@ import { CLIENT_CAPABILITIES_META_KEY, McpServer } from '@modelcontextprotocol/s
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod/v4';
 import { listIbosAdminSections, prepareIbosTrip } from './ibos-admin.mjs';
+import { createIbosBulk, registerIbosBulkTool } from './ibos-bulk.mjs';
 import { formatLiveReport, getLiveDepartures } from './live-departures.mjs';
 import { validateDate } from './dates.mjs';
 import { createIbosConfirmation } from './ibos-confirmation.mjs';
 import { runIbosForm as defaultRunner } from './ibos-form-workflow.mjs';
+import { registerIbosSearchTool } from './ibos-search.mjs';
 import { createIbosWorkspace } from './ibos-workspace.mjs';
 import { isWorkspaceId, registerIbosWorkspaceTools } from './ibos-workspace-mcp.mjs';
 
@@ -42,11 +44,14 @@ export function createLiveMcp(runIbosForm = defaultRunner, runWorkspace = create
     if (typeof runIbosForm !== 'function' || typeof runWorkspace !== 'function') {
       throw new TypeError('A browser runner is required');
     }
-    const runApprovedAction = (input, options) => isWorkspaceId(input.workspaceId)
-      ? runWorkspace(input, options)
-      : runIbosForm(input, options);
+    const runIbosBulk = createIbosBulk(runIbosForm);
+    const runApprovedAction = (input, options) => {
+      if (Array.isArray(input.actions)) return runIbosBulk(input, options);
+      if (isWorkspaceId(input.workspaceId)) return runWorkspace(input, options);
+      return runIbosForm(input, options);
+    };
     const { serverOptions, submit } = createIbosConfirmation(runApprovedAction);
-    const server = new McpServer({ name: 'ibos-daily-departures', version: '0.4.0' }, serverOptions);
+    const server = new McpServer({ name: 'ibos-daily-departures', version: '0.5.0' }, serverOptions);
     server.registerTool('list_live_departures', {
       description: 'Read daily iBOS departure times, routes, passenger counts, and capacity using the local Ego Browser session.',
       inputSchema: z.strictObject({
@@ -161,6 +166,8 @@ export function createLiveMcp(runIbosForm = defaultRunner, runWorkspace = create
       return submit('apply_ibos_admin_action', canonical, ctx, capabilities(ctx));
     });
     registerIbosWorkspaceTools(server, runWorkspace, submit, capabilities);
+    registerIbosSearchTool(server, runIbosForm);
+    registerIbosBulkTool(server, submit, capabilities);
     return server;
 }
 

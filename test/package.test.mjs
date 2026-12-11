@@ -19,7 +19,7 @@ const runFile = promisify(execFile);
 test('marketplace identifies one portable, local plugin', async () => {
   const packageManifest = await readJson(new URL('package.json', root));
   const lock = await readJson(new URL('package-lock.json', root));
-  assert.equal(packageManifest.version, '0.4.0');
+  assert.equal(packageManifest.version, '0.5.0');
   assert.equal(lock.version, packageManifest.version);
   assert.equal(lock.packages[''].version, packageManifest.version);
   const marketplace = await readJson(new URL('.agents/plugins/marketplace.json', root));
@@ -147,7 +147,7 @@ function testStandaloneBundle(label, prepare) {
     });
     const init = await receive(1);
     assert.equal(init.serverInfo.name, name);
-    assert.equal(init.serverInfo.version, '0.4.0');
+    assert.equal(init.serverInfo.version, '0.5.0');
     send({ method: 'notifications/initialized' });
     send({ id: 2, method: 'tools/list' });
     const { tools } = await receive(2);
@@ -164,16 +164,26 @@ function testStandaloneBundle(label, prepare) {
       'operate_ibos_workspace',
       'handoff_ibos_workspace',
       'close_ibos_workspace',
+      'search_ibos_admin',
+      'apply_ibos_bulk_actions',
     ]);
     const reportTool = tools.find(({ name: toolName }) => toolName === 'list_live_departures');
     const adminTool = tools.find(({ name: toolName }) => toolName === 'list_ibos_admin_sections');
     const tripTool = tools.find(({ name: toolName }) => toolName === 'prepare_ibos_trip');
+    const workspaceTool = tools.find(({ name: toolName }) => toolName === 'operate_ibos_workspace');
+    const searchTool = tools.find(({ name: toolName }) => toolName === 'search_ibos_admin');
+    const bulkTool = tools.find(({ name: toolName }) => toolName === 'apply_ibos_bulk_actions');
     assert.equal(reportTool.annotations.readOnlyHint, true);
     assert.equal(reportTool.inputSchema.properties.date.type, 'string');
     assert.ok(!reportTool.inputSchema.required?.includes('date'));
     assert.equal(adminTool.annotations.readOnlyHint, true);
     assert.equal(tripTool.annotations.readOnlyHint, false);
     assert.equal(tripTool.annotations.destructiveHint, false);
+    assert.deepEqual(workspaceTool.inputSchema.properties.operation.enum, [
+      'click', 'fill', 'select', 'check', 'press', 'accept_dialog', 'dismiss_dialog', 'upload', 'export',
+    ]);
+    assert.equal(searchTool.annotations.readOnlyHint, true);
+    assert.equal(bulkTool.annotations.readOnlyHint, false);
     if (process.platform !== 'win32') {
       send({ id: 3, method: 'tools/call', params: { name: 'list_live_departures', arguments: { date: '2040-02-29' } } });
       const report = await receive(3);

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 
 // Exercise the actual CLI script while keeping the separately tested DOM adapter offline.
@@ -39,6 +43,10 @@ function browser() {
             },
             async url() { return page.href; },
             async info() { return { dialog: b.dialog }; },
+            async waitForEvent(event, options) {
+              b.events.push(['wait', event, options]);
+              return b.download;
+            },
             async close() { b.events.push(['close', label]); },
             async evaluate(fn, input) {
               if (!input?.phase) {
@@ -54,13 +62,16 @@ function browser() {
                 if (data.phase === 'preview') return { ...common, target: 'Details', changes: [{ label: 'Details', to: data.value ?? data.operation }], fingerprint: b.fingerprint };
                 if (data.phase !== 'mark' || data.expectedFingerprint !== b.fingerprint) return { status: 'changed' };
                 if (b.afterMark) page.href = b.afterMark;
-                return { status: b.markStatus ?? 'ok', kind: data.operation === 'check' ? 'checkbox' : 'button', label: 'Details' };
+                const kind = data.operation === 'upload' ? 'file' : data.operation === 'check' ? 'checkbox' : 'button';
+                return { status: b.markStatus ?? 'ok', kind: b.markKind ?? kind, label: 'Details' };
               } }, new URL(page.href));
             },
           };
-          for (const name of ['click', 'fill', 'selectOption', 'press', 'acceptDialog', 'dismissDialog']) {
+          for (const name of ['click', 'fill', 'selectOption', 'press', 'acceptDialog', 'dismissDialog', 'setInputFiles']) {
             page[name] = async (...args) => {
               b.actions.push([name, ...args]);
+              b.events.push(['dispatch', name]);
+              await b.onAction?.(...args);
               if (b.failAction) throw Error('private browser detail');
               if (b.afterAction) page.href = b.afterAction;
               b.dialog = b.nextDialog;
@@ -320,4 +331,201 @@ test('busy workspaces reject concurrent calls, capacity is bounded and reusable'
   assert.equal(results.filter(r => r.status === 'ok').length, b.spaces.size - 1);
   await b.request({ phase: 'close', workspaceId: first.workspaceId });
   await b.open();
+});
+
+async function fileFixture(t, operation) {
+  const root = await mkdtemp(join(tmpdir(), 'ibos-runner-test-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const value = join(root, operation === 'upload' ? 'Travel summary.csv' : 'exports');
+  if (operation === 'upload') await writeFile(value, 'synthetic-private-body');
+  else await mkdir(value);
+  const b = browser();
+  await b.open();
+  b.file = { ...action, operation, value };
+  b.download = {
+    url: () => 'https://ibos.id/reports/file?private=data',
+    suggestedFilename: () => 'routes.csv',
+    async saveAs(path) {
+      b.saved = path;
+      b.events.push(['saveAs']);
+      await writeFile(path, 'synthetic-export-body');
+    },
+    async failure() { return null; },
+  };
+  return b;
+}
+
+test('approval identifies the exact upload, native attachment gets only a private staged copy', async t => {
+  const b = await fileFixture(t, 'upload');
+  const preview = await b.request(b.file);
+  assert.equal(preview.status, 'ok');
+  const { to } = preview.changes[0];
+  assert.ok(to.includes(basename(b.file.value)));
+  assert.ok(to.includes(createHash('sha256').update('synthetic-private-body').digest('hex')));
+  assert.match(to, /22 bytes/i);
+  assert.match(to, /auto|immediate/i);
+  assert.match(to, /separate/i);
+  assert.equal(b.actions.length, 0);
+  assert.equal(b.events.filter(([type]) => type === 'goto').length, 1);
+  assert.equal(b.events.some(([type]) => type === 'mark'), false);
+  let staged;
+  b.onAction = async (selector, [path]) => {
+    await writeFile(b.file.value, 'changed after staging');
+    staged = { path, body: await readFile(path, 'utf8'), mode: (await stat(dirname(path))).mode & 0o777 };
+  };
+  const commit = { ...b.file, phase: 'commit', expectedFingerprint: preview.fingerprint };
+  const result = await b.request(commit);
+  assert.equal(result.status, 'ok');
+  assert.match(result.message, /attach/i);
+  assert.equal(b.actions.length, 1);
+  const marker = b.events.find(([type]) => type === 'mark')[2].marker;
+  assert.deepEqual(b.actions[0], ['setInputFiles', 'loc=css:input[type="file"][data-ibos-workspace-control="' + marker + '"]', [staged.path]]);
+  assert.notEqual(staged.path, b.file.value);
+  assert.equal(basename(staged.path), basename(b.file.value));
+  assert.equal(staged.body, 'synthetic-private-body');
+  assert.equal(staged.mode, 0o700);
+  await assert.rejects(stat(dirname(staged.path)), { code: 'ENOENT' });
+  assert.ok(!JSON.stringify(b.calls).includes(b.file.value));
+  assert.ok(!JSON.stringify(b.events).includes(b.file.value));
+  assert.doesNotMatch(JSON.stringify([preview, result, b.calls]), /synthetic-private-body/);
+  assert.equal((await b.request(commit)).status, 'changed');
+});
+
+test('changed content, replacement inodes, altered paths and incorrect marks invalidate file approvals', async t => {
+  for (const mutation of ['contents', 'replacement', 'path', 'kind', 'directory']) {
+    const b = await fileFixture(t, mutation === 'directory' ? 'export' : 'upload');
+    const commit = await b.prepare(b.file);
+    const path = b.file.value;
+    if (mutation === 'contents') await writeFile(path, 'synthetic-private-bodY');
+    if (mutation === 'replacement' || mutation === 'directory') {
+      await rename(path, path + '.old');
+      if (mutation === 'directory') await mkdir(path);
+      else await writeFile(path, 'synthetic-private-body');
+    }
+    if (mutation === 'path') {
+      commit.value += '.other';
+      await writeFile(commit.value, 'synthetic-private-body');
+    }
+    if (mutation === 'kind') b.markKind = 'button';
+    assert.equal((await b.request(commit)).status, 'changed', mutation);
+    assert.equal((await b.request(commit)).status, 'changed');
+    assert.equal(b.actions.length, 0);
+  }
+});
+
+test('invalid local inputs fail before Ego and failed attachment removes staging without replay', async t => {
+  const b = await fileFixture(t, 'upload');
+  for (const value of [undefined, false, 'relative', '/bad\nname', '/' + 'x'.repeat(2000), dirname(b.file.value), b.file.value + '.missing']) {
+    assert.notEqual((await b.request({ ...b.file, value })).status, 'ok');
+  }
+  assert.notEqual((await b.request({ ...b.file, operation: 'export' })).status, 'ok');
+  assert.equal(b.calls.length, 1);
+  b.failAction = true;
+  const commit = await b.prepare(b.file);
+  assert.equal((await b.request(commit)).status, 'unknown');
+  await assert.rejects(stat(dirname(b.actions[0][2][0])), { code: 'ENOENT' });
+  assert.equal((await b.request(commit)).status, 'changed');
+  assert.equal(b.actions.length, 1);
+});
+
+test('exports arm a native download before one click and publish only a bounded local artifact', async t => {
+  for (const blob of [false, true]) {
+    const b = await fileFixture(t, 'export');
+    if (blob) b.download.url = () => 'blob:https://ibos.id/e9df1c58-1c18-40ff-9049-147b6dfd4ff4';
+    const preview = await b.request(b.file);
+    assert.equal(preview.status, 'ok');
+    assert.ok(preview.changes[0].to.includes(b.file.value));
+    assert.equal(b.events.filter(([type]) => type === 'goto').length, 1);
+    assert.equal(b.events.some(([type]) => ['wait', 'dispatch', 'mark'].includes(type)), false);
+    const result = await b.request({ ...b.file, phase: 'commit', expectedFingerprint: preview.fingerprint });
+    assert.equal(result.status, 'ok');
+    const path = join(b.file.value, 'routes.csv');
+    assert.deepEqual(result.artifact, { path, name: 'routes.csv', bytes: 21 });
+    assert.equal(await readFile(path, 'utf8'), 'synthetic-export-body');
+    assert.doesNotMatch(JSON.stringify(result), /synthetic-export-body|private=data/);
+    assert.equal(b.actions.length, 1);
+    assert.equal(b.actions[0][0], 'click');
+    const marker = b.events.find(([type]) => type === 'mark')[2].marker;
+    assert.equal(b.actions[0][1], 'loc=css:[data-ibos-workspace-control="' + marker + '"]');
+    assert.deepEqual(b.events.map(e => e[0]).filter(type => ['wait', 'dispatch', 'saveAs'].includes(type)), ['wait', 'dispatch', 'saveAs']);
+    const [, event, options] = b.events.find(([type]) => type === 'wait');
+    assert.equal(event, 'download');
+    assert.ok(options.timeout > 0 && options.timeout <= 30000);
+    assert.notEqual(dirname(b.saved), b.file.value);
+    assert.notEqual(basename(b.saved), 'routes.csv');
+    await assert.rejects(stat(dirname(b.saved)), { code: 'ENOENT' });
+    assert.ok(!JSON.stringify(b.calls).includes(b.file.value));
+  }
+});
+
+test('unsafe downloads, popups and missing receipts never publish or replay the approved click', async t => {
+  for (const failure of ['timeout', 'cross-origin', 'blob', 'name', 'popup', 'print', 'save', 'failure', 'redirect', 'receipt', 'duplicate', 'collision', 'swap']) {
+    const b = await fileFixture(t, 'export');
+    const commit = await b.prepare(b.file);
+    const directory = b.file.value;
+    switch (failure) {
+      case 'timeout': b.download = { then(resolve, reject) { reject(Error('timeout')); } }; break;
+      case 'cross-origin': b.download.url = () => 'https://ibos.id.other.test/secret'; break;
+      case 'blob': b.download.url = () => 'blob:https://other.test/secret'; break;
+      case 'name': b.download.suggestedFilename = () => '../secret'; break;
+      case 'popup': b.popups = [{ label: 'p4' }]; break;
+      case 'print': b.afterAction = 'chrome://print/'; break;
+      case 'save': b.download.saveAs = async () => { throw Error('private'); }; break;
+      case 'failure': b.download.failure = async () => 'private browser detail'; break;
+      case 'redirect': b.download.failure = async () => { b.download.url = () => 'https://other.test/'; return null; }; break;
+      case 'receipt': b.noReceipt = true; break;
+      case 'duplicate': b.duplicate = true; break;
+      case 'collision': await writeFile(join(directory, 'routes.csv'), 'original'); break;
+      case 'swap': b.onAction = async () => { await rename(directory, directory + '.old'); await mkdir(directory); }; break;
+    }
+    const result = await b.request(commit);
+    assert.notEqual(result.status, 'ok', failure);
+    if (['timeout', 'receipt', 'duplicate', 'save', 'failure'].includes(failure)) assert.equal(result.status, 'unknown', failure);
+    if (['popup', 'print', 'cross-origin', 'blob', 'redirect'].includes(failure)) assert.equal(result.status, 'handoff', failure);
+    assert.doesNotMatch(JSON.stringify(result), /private|secret|synthetic/);
+    if (['cross-origin', 'blob', 'name', 'popup', 'print', 'receipt'].includes(failure)) assert.equal(b.saved, undefined);
+    if (failure === 'collision') assert.equal(await readFile(join(directory, 'routes.csv'), 'utf8'), 'original');
+    else assert.deepEqual(await readdir(directory), []);
+    if (failure === 'swap') assert.deepEqual(await readdir(directory + '.old'), []);
+    if (b.saved) await assert.rejects(stat(dirname(b.saved)), { code: 'ENOENT' });
+    await b.request(commit);
+    assert.equal(b.actions.length, 1);
+  }
+});
+
+test('file commits recheck the account and bind the exact intent and control before acting', async t => {
+  for (const operation of ['upload', 'export']) {
+    const b = await fileFixture(t, operation);
+    const first = await b.prepare(b.file);
+    b.account = 'Another operator';
+    assert.equal((await b.request(first)).status, 'changed');
+    b.account = 'Ada Smith';
+    for (const patch of [{ controlId: 'c2' }, { intent: 'Different intent' }]) {
+      const commit = await b.prepare(b.file);
+      assert.equal((await b.request({ ...commit, ...patch })).status, 'changed');
+      assert.equal((await b.request(commit)).status, 'changed');
+    }
+    assert.deepEqual(b.actions, []);
+    assert.equal(b.events.some(([type]) => type === 'wait' || type === 'mark'), false);
+  }
+});
+
+test('only one native export can use Ego’s shared download setting at a time', async t => {
+  const b = await fileFixture(t, 'export');
+  const first = { ...await b.prepare(b.file), workspaceId: b.workspaceId };
+  await b.open();
+  const second = await b.prepare(b.file);
+  const { promise: clicked, resolve: notifyClick } = Promise.withResolvers();
+  const { promise: wait, resolve: release } = Promise.withResolvers();
+  b.onAction = async () => { notifyClick(); await wait; };
+  const result = b.request(first);
+  await clicked;
+  try {
+    assert.equal((await b.request(second)).status, 'busy');
+    assert.equal(b.actions.length, 1);
+  } finally { release(); }
+  assert.equal((await result).status, 'ok');
+  b.download.suggestedFilename = () => 'second.csv';
+  assert.equal((await b.request(second)).status, 'ok');
+  assert.equal(b.actions.length, 2);
 });

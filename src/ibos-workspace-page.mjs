@@ -129,10 +129,12 @@ export async function ibosWorkspacePage(input, doc = document, loc = location) {
     if (!value || value.length > 256 || secret.test(value)) fail('access');
     return value;
   }
-  function destination(raw, base) {
+  function destination(raw, base, allowBlob = false) {
     if (!raw || raw.length > 4096 || /[\\\u0000-\u001f\u007f]/.test(raw)) return null;
     try {
       const url = new URL(raw, base);
+      if (allowBlob && url.protocol === 'blob:' && url.origin === 'https://ibos.id' &&
+          /^blob:https:\/\/ibos\.id\//.test(url.href)) return url.href;
       const path = decodeURIComponent(url.pathname);
       if (url.origin !== 'https://ibos.id' || url.protocol !== 'https:' || url.username || url.password ||
           !/^\/(?!\/)/.test(path) || /[%\\\u0000-\u001f\u007f]/.test(path) || authPath.test(path)) return null;
@@ -149,7 +151,7 @@ export async function ibosWorkspacePage(input, doc = document, loc = location) {
       const raw = attr(anchor, 'href');
       // iBOS uses this literal no-op for its Bootstrap dropdown toggles.
       const dropdown = raw === 'javascript:void(0)' && attr(anchor, 'data-toggle') === 'dropdown';
-      const href = dropdown ? raw : destination(raw, base);
+      const href = dropdown ? raw : destination(raw, base, true);
       if (!href || !sameTab(attr(anchor, 'target')) || (anchor.href && anchor.href !== href)) return null;
       navigation.href = href;
     }
@@ -183,6 +185,7 @@ export async function ibosWorkspacePage(input, doc = document, loc = location) {
     const role = (attr(node, 'role') || '').toLowerCase();
     if (tag === 'A' || role === 'link') return 'link';
     if (tag === 'SELECT') return 'select';
+    if (tag === 'INPUT' && type === 'file') return 'file';
     if (type === 'checkbox' || role === 'checkbox' || role === 'switch') return 'checkbox';
     if (type === 'radio' || role === 'radio') return 'radio';
     if (tag === 'TEXTAREA' || (tag === 'INPUT' && !/^(submit|button|reset|image)$/.test(type)) ||
@@ -224,8 +227,14 @@ export async function ibosWorkspacePage(input, doc = document, loc = location) {
       publicInfo.current = node.checked !== undefined ? !!node.checked : attr(node, 'aria-checked') === 'true';
       state.current = publicInfo.current;
       state.value = node.value;
+    } else if (kind === 'file') {
+      if (node.webkitdirectory || attr(node, 'webkitdirectory') != null) return null;
+      const accept = attr(node, 'accept') || '';
+      if (accept.length > 2000 || /[\u0000-\u001f\u007f-\u009f]/.test(accept)) return null;
+      publicInfo.accept = accept;
+      state.accept = accept;
+      state.multiple = !!node.multiple;
     } else if (kind === 'field') {
-      if (type === 'file') return null;
       const current = editable(node) ? textOf(node, 8000, true) : node.value ?? attr(node, 'aria-valuetext') ?? '';
       publicInfo.current = String(current).slice(0, 2000);
       state.current = String(current);
@@ -304,7 +313,13 @@ export async function ibosWorkspacePage(input, doc = document, loc = location) {
     const { kind, label } = entry.publicInfo;
     const { operation, value } = input;
     let change = { label, to: operation };
-    if (operation === 'click') {
+    if (operation === 'upload') {
+      if (kind !== 'file' || entry.node.tagName !== 'INPUT' || entry.state.type !== 'file' || value !== undefined) fail('field');
+    } else if (operation === 'export') {
+      if (!['button', 'link'].includes(kind) || value !== undefined) fail('field');
+    } else if (kind === 'file' || entry.state.navigation?.href?.startsWith('blob:')) {
+      fail('field');
+    } else if (operation === 'click') {
       if (value !== undefined) fail('field');
     } else if (operation === 'fill') {
       const fillable = entry.node.tagName !== 'INPUT' || /^(?:text|search|email|tel|url|number|date|time|datetime-local|month|week)$/.test(entry.state.type || 'text');

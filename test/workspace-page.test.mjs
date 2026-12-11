@@ -437,3 +437,49 @@ for (const mutation of ['value', 'id', 'long']) {
     assert.equal((mutation === 'long' ? f.name : radio).getAttribute('data-ibos-workspace-control'), null);
   });
 }
+
+test('visible file controls expose accept without reading file values and bind uploads to control state', async () => {
+  const f = fixture();
+  const file = el('input', { type: 'file', name: 'attachment', accept: '.pdf,image/png' });
+  file._labels = [el('label', {}, [], 'Attachment')];
+  Object.defineProperty(file, 'value', { get() { throw Error('file value must not be read'); } });
+  f.main.append(file);
+  f.main.append(el('input', { type: 'file', hidden: '', name: 'hidden_file' }));
+  f.main.append(el('input', { type: 'file', webkitdirectory: '', name: 'folder' }));
+  f.main.append(el('input', { type: 'file', name: 'credential_file' }));
+  f.main.append(el('input', { type: 'file', disabled: '', name: 'disabled_file' }));
+  f.main.append(el('div', { role: 'button', type: 'file' }, [], 'Custom picker'));
+  const view = await run(f, 'inspect');
+  assert.equal(view.status, 'ok');
+  assert.deepEqual(find(view, 'Attachment'), { id: find(view, 'Attachment').id, label: 'Attachment', kind: 'file', accept: '.pdf,image/png' });
+  assert.deepEqual(view.controls.filter(control => control.kind === 'file').map(control => control.label), ['Attachment']);
+  assert.equal((await run(f, 'preview', request(view, 'Custom picker', 'upload'))).status, 'field');
+  const upload = request(view, 'Attachment', 'upload');
+  const preview = await run(f, 'preview', upload);
+  assert.equal(preview.status, 'ok');
+  assert.deepEqual(preview.changes, [{ label: 'Attachment', to: 'upload' }]);
+  for (const operation of ['click', 'press', 'fill', 'export']) {
+    assert.equal((await run(f, 'preview', request(view, 'Attachment', operation, operation === 'press' ? 'Enter' : operation === 'fill' ? 'text' : undefined))).status, 'field');
+  }
+  file.setAttribute('accept', '.txt');
+  assert.equal((await run(f, 'mark', { ...upload, expectedFingerprint: preview.fingerprint, marker: '0123456789abcdef' })).status, 'changed');
+  assert.equal(file.getAttribute('data-ibos-workspace-control'), null);
+  file.setAttribute('accept', '.pdf,image/png');
+  const marked = await run(f, 'mark', { ...upload, expectedFingerprint: preview.fingerprint, marker: '0123456789abcdef' });
+  assert.equal(marked.kind, 'file');
+  assert.equal(file.getAttribute('data-ibos-workspace-control'), '0123456789abcdef');
+});
+
+test('exports use visible actionable controls and same-origin blob links', async () => {
+  const f = fixture();
+  f.main.append(el('a', { href: 'blob:https://ibos.id/1234' }, [], 'Blob report'));
+  f.main.append(el('a', { href: 'blob:https://other.test/1234' }, [], 'Foreign blob'));
+  const view = await run(f, 'inspect');
+  assert.ok(find(view, 'Blob report'));
+  assert.ok(!find(view, 'Foreign blob'));
+  assert.equal((await run(f, 'preview', request(view, 'Blob report', 'export'))).status, 'ok');
+  assert.equal((await run(f, 'preview', request(view, 'Blob report', 'click'))).status, 'field');
+  assert.equal((await run(f, 'preview', request(view, 'Save', 'export'))).status, 'ok');
+  assert.equal((await run(f, 'preview', request(view, 'Route name', 'export'))).status, 'field');
+  assert.equal((await run(f, 'preview', request(view, 'Save', 'upload'))).status, 'field');
+});

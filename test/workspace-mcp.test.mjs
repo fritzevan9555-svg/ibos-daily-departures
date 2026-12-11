@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { createLiveMcp } from '../src/live-mcp.mjs';
+import { prepareFile } from '../src/ibos-workspace-files.mjs';
 
 const workspaceId = 'a'.repeat(32);
 const revision = 'b'.repeat(64);
@@ -92,26 +97,82 @@ function approved(reply) {
   return { requestState: reply.result.requestState, inputResponses: acceptance };
 }
 
-test('v0.4.0 lists workspace tools after the seven existing tools', async (t) => {
+test('v0.5.0 keeps the five workspace tools in their original positions', async (t) => {
   const session = await setup(t);
-  assert.equal(session.initialized.result.serverInfo.version, '0.4.0');
+  assert.equal(session.initialized.result.serverInfo.version, '0.5.0');
   const { result } = await session.request('tools/list', {});
   assert.deepEqual(result.tools.map(({ name }) => name), [
     'list_live_departures', 'list_ibos_admin_sections', 'prepare_ibos_trip',
     'browse_ibos_admin', 'inspect_ibos_form', 'save_ibos_trip', 'apply_ibos_admin_action',
     'open_ibos_workspace', 'inspect_ibos_workspace', 'operate_ibos_workspace',
     'handoff_ibos_workspace', 'close_ibos_workspace',
+    'search_ibos_admin', 'apply_ibos_bulk_actions',
   ]);
   const [open, inspect, operate, handoff, close] = result.tools.slice(7);
   assert.deepEqual(open.inputSchema.properties.entry.enum, ['admin', 'dashboard']);
   assert.deepEqual(operate.inputSchema.properties.operation.enum,
-    ['click', 'fill', 'select', 'check', 'press', 'accept_dialog', 'dismiss_dialog']);
+    ['click', 'fill', 'select', 'check', 'press', 'accept_dialog', 'dismiss_dialog', 'upload', 'export']);
   for (const tool of [open, inspect, operate, handoff, close]) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.equal(tool.inputSchema.additionalProperties, false);
   }
   assert.equal(inspect.annotations.readOnlyHint, true);
   assert.equal(operate.annotations.readOnlyHint, false);
+});
+
+test('file actions require absolute local paths and expose their preview in approval', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'ibos-approval-test-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, 'report.csv');
+  const body = 'fixture body';
+  await writeFile(path, body);
+  const sha = createHash('sha256').update(body).digest('hex');
+  const session = await setup(t, {
+    legacyResponse: () => ({ action: 'decline' }),
+    workspaceRunner: async (input) => {
+      const { change } = await prepareFile(input.operation, input.value);
+      return { ...preview, changes: [{ label: 'Attachment', to: change }] };
+    },
+  });
+  for (const operationName of ['upload', 'export']) {
+    for (const value of [undefined, 'relative/path', '', null, true, '/tmp/bad\u0000file', '/' + 'x'.repeat(2001)]) {
+      assertError(await session.call('operate_ibos_workspace', { ...operation, operation: operationName, value }));
+    }
+    assertError(await session.call('operate_ibos_workspace', { ...operation, operation: operationName, value: '/tmp/example', controlId: undefined }));
+  }
+  assert.deepEqual(session.workspaceCalls, []);
+  const upload = { ...operation, operation: 'upload', value: path };
+  assertError(await session.call('operate_ibos_workspace', upload));
+  assert.equal(session.workspaceCalls[0].input.phase, 'preview');
+  const [{ message }] = session.approvalRequests;
+  assert.ok(!message.includes(body));
+  for (const part of [path, 'report.csv', '12 bytes', sha, 'automatic upload', 'separate approval']) {
+    assert.ok(message.includes(part), message);
+  }
+});
+
+test('file approval binds operation and destination and cannot be replayed', async (t) => {
+  const artifact = { path: '/tmp/exports/report.csv', name: 'report.csv', bytes: 42 };
+  const session = await setup(t, { modern: true, workspaceRunner: async input => input.phase === 'preview'
+    ? { ...preview, target: 'Export routes', changes: [{ label: 'Export routes', to: input.value }] }
+    : { status: 'ok', artifact: { ...artifact, extra: 'private detail' }, message: 'private receipt' } });
+  const action = { ...operation, operation: 'export', value: '/tmp/exports' };
+  const approval = approved(await session.call('operate_ibos_workspace', action));
+  assertError(await session.call('operate_ibos_workspace', { ...action, value: '/tmp/other' }, approval));
+  assert.equal(session.workspaceCalls.filter(({ input }) => input.phase === 'commit').length, 0);
+  const crossOperation = approved(await session.call('operate_ibos_workspace', action));
+  assertError(await session.call('operate_ibos_workspace', { ...action, operation: 'upload' }, crossOperation));
+  assert.equal(session.workspaceCalls.filter(({ input }) => input.phase === 'commit').length, 0);
+  const valid = approved(await session.call('operate_ibos_workspace', action));
+  const reply = await session.call('operate_ibos_workspace', action, valid);
+  const exported = reply.result?.structuredContent;
+  assert.equal(exported?.status, 'ok');
+  assert.deepEqual(exported?.artifact, artifact);
+  assert.deepEqual(JSON.parse(reply.result.content[0].text), exported);
+  assert.doesNotMatch(JSON.stringify(reply), /private detail|private receipt/);
+  assertError(await session.call('operate_ibos_workspace', action, valid));
+  assert.deepEqual(session.workspaceCalls.filter(({ input }) => input.phase === 'commit').map(({ input }) => input),
+    [{ ...action, phase: 'commit', expectedFingerprint: preview.fingerprint }]);
 });
 
 test('workspace lifecycle forwards only its canonical inputs and never requests approval', async (t) => {

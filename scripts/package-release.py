@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the two self-contained release archives from the checked-in bundle."""
+"""Build release archives from the checked-in plugin bundle and cloud starter."""
 
 import argparse
 import json
@@ -10,7 +10,16 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 NAME = 'ibos-daily-departures'
 PLUGIN = Path('plugins') / NAME
-EXPECTED_VERSION = '0.4.0'
+CLOUD = Path('cloud-report')
+CLOUD_FILES = (
+    '.github/workflows/ibos-report.yml',
+    'README.md',
+    'package.json',
+    'package-lock.json',
+    'report.mjs',
+)
+SHARED_REPORT_FILES = ('src/dates.mjs', 'src/live-departures.mjs')
+EXPECTED_VERSION = '0.5.0'
 TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 
 
@@ -80,9 +89,11 @@ def main():
             {'name': 'apply_ibos_admin_action', 'description': 'Submit a supported create, edit, or single-record delete after approval in the host MCP form.'},
             {'name': 'open_ibos_workspace', 'description': 'Open the signed-in iBOS browser workspace for the current account.'},
             {'name': 'inspect_ibos_workspace', 'description': 'Inspect visible iBOS controls in the current workspace.'},
-            {'name': 'operate_ibos_workspace', 'description': 'Click, fill, select, check, press a key, or respond to a supported native dialog in iBOS after native MCP approval.'},
+            {'name': 'operate_ibos_workspace', 'description': 'Operate one visible iBOS control, respond to a supported dialog, upload one local file, or export one file to an approved directory after MCP approval.'},
             {'name': 'handoff_ibos_workspace', 'description': 'Hand the current iBOS workspace to the user in Ego Browser for manual steps.'},
             {'name': 'close_ibos_workspace', 'description': 'Close the current iBOS workspace.'},
+            {'name': 'search_ibos_admin', 'description': 'Search a bounded number of standard iBOS admin list pages and resume with a continuation.'},
+            {'name': 'apply_ibos_bulk_actions', 'description': 'Approve a fully previewed batch of supported iBOS admin changes and report the outcome of each item.'},
         ],
         'server': {
             'type': 'node',
@@ -121,9 +132,12 @@ def main():
         'skills/ibos-daily-report/SKILL.md': skill,
         **{'grok-build/' + NAME + '/' + name: body for name, body in grok.items()},
     }
+    cloud = {name: read_source(CLOUD / name) for name in CLOUD_FILES}
+    cloud.update({name: read_source(Path(name)) for name in SHARED_REPORT_FILES})
     args.output_dir.mkdir(parents=True, exist_ok=True)
     write_archive(args.output_dir / (NAME + '.zip'), generic)
     write_archive(args.output_dir / (NAME + '.mcpb'), {**common, 'manifest.json': encode_json(mcpb_manifest)})
+    write_archive(args.output_dir / 'ibos-cloud-report.zip', cloud)
     print('Built release assets in ' + str(args.output_dir))
 
 

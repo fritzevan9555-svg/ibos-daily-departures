@@ -341,3 +341,140 @@ test('a preview missing a requested field cannot authorize the entire submission
   assert.equal(session.requests.length, 0);
   assert.equal(result.result?.isError, true);
 });
+
+const bulkInput = {
+  intent: 'Update dispatch records',
+  actions: [
+    { section: '/admin/scheduleview/', operation: 'edit', recordId: '42', fields: [{ name: 'route', value: 'North' }] },
+    { section: '/admin/vehicles/', operation: 'delete', recordId: 'V7' },
+  ],
+};
+
+test('bulk approval presents the actual operations together before committing either', async (t) => {
+  const sessionCalls = [];
+  const session = await setup({ response: { action: 'decline' }, runner: async (args) => {
+    sessionCalls.push(args);
+    return { ...preview, title: args.recordId === '42' ? 'Live schedule' : 'Live vehicles',
+      target: args.recordId === '42' ? 'Bus 42' : 'Vehicle V7',
+      changes: args.recordId === '42' ? [{ label: 'Actual route', from: 'South', to: 'North' }] : [],
+      fingerprint: `form-${args.recordId}` };
+  } });
+  t.after(() => session.server.close());
+  const result = await session.call('apply_ibos_bulk_actions', bulkInput);
+  assert.ok(result.error || result.result?.isError, text(result));
+  assert.equal(session.requests.length, 1);
+  const card = session.requests[0].message;
+  for (const value of ['Dispatcher', 'Update dispatch records', 'edit', '/admin/scheduleview/', '42', 'Bus 42', 'Actual route', 'South', 'North', 'delete', '/admin/vehicles/', 'V7', 'Vehicle V7']) {
+    assert.ok(card.includes(value), `${value} missing from bulk approval`);
+  }
+  assert.deepEqual(sessionCalls.map(({ phase }) => phase), ['preview', 'preview']);
+});
+
+test('bulk preview failure never requests approval or starts a write', async (t) => {
+  const seen = [];
+  const session = await setup({ runner: async (args) => {
+    seen.push(args);
+    if (args.recordId === 'V7') return { status: 'access' };
+    return { ...preview, changes: [{ label: 'route', to: 'North' }] };
+  } });
+  t.after(() => session.server.close());
+  const result = await session.call('apply_ibos_bulk_actions', bulkInput);
+  assert.ok(result.error || result.result?.isError, text(result));
+  assert.equal(session.requests.length, 0);
+  assert.deepEqual(seen.map(({ phase }) => phase), ['preview', 'preview']);
+});
+
+test('bulk unknown outcome is preserved and cannot report success', async (t) => {
+  const seen = [];
+  const session = await setup({ runner: async (args) => {
+    seen.push(args);
+    if (args.phase === 'preview') return { ...preview, changes: args.recordId === '42' ? [{ label: 'route', to: 'North' }] : [], fingerprint: `form-${args.recordId}` };
+    return { status: 'unknown' };
+  } });
+  t.after(() => session.server.close());
+  const result = await session.call('apply_ibos_bulk_actions', bulkInput);
+  assert.equal(session.requests.length, 1);
+  assert.ok(result.error || result.result?.isError, text(result));
+  assert.match(text(result), /unknown/i);
+  assert.match(text(result), /not_started/i);
+  assert.equal(seen.filter(({ phase }) => phase === 'commit').length, 1);
+});
+
+test('bulk approval binds the whole batch and concurrent signed retries write at most once', async (t) => {
+  const session = await setup({ revision: '2026-07-28' });
+  t.after(() => session.server.close());
+  const call = (args, extra) => session.call('apply_ibos_bulk_actions', args, extra);
+  const accept = ({ result }) => ({ requestState: result.requestState,
+    inputResponses: { approval: { action: 'accept', content: { confirmed: true } } } });
+  const first = await call(bulkInput);
+  assert.ok(first.result?.requestState, text(first));
+  const duplicate = await call({ ...bulkInput, intent: 'Alternative purpose' });
+  assert.ok(duplicate.error || duplicate.result?.isError);
+  const changed = await call({ ...bulkInput, actions: bulkInput.actions.toReversed() }, accept(first));
+  assert.ok(changed.error || changed.result?.isError);
+  const replay = await call(bulkInput, accept(first));
+  assert.ok(replay.error || replay.result?.isError);
+  assert.equal(session.calls.length, 2);
+  const next = await call(bulkInput);
+  const results = await Promise.all(Array.from({ length: 8 }, () => call(bulkInput, accept(next))));
+  const successes = results.filter((reply) => reply.result?.structuredContent?.status === 'ok');
+  assert.equal(successes.length, 1, text(results));
+  assert.deepEqual(successes[0].result.structuredContent.items.map((item) => item.outcome), ['success', 'success']);
+  assert.deepEqual(session.calls.map(({ args }) => args.phase), ['preview', 'preview', 'preview', 'preview', 'commit', 'commit']);
+});
+
+test('bulk partial outcomes survive MCP and raw browser receipts stay private', async (t) => {
+  const session = await setup({ runner: async (args) => {
+    if (args.phase === 'preview') return { ...preview, changes: args.fields.map(({ name, value }) => ({ label: name, to: value })) };
+    return { status: args.operation === 'edit' ? 'invalid' : 'ok', message: 'private receipt' };
+  } });
+  t.after(() => session.server.close());
+  const reply = await session.call('apply_ibos_bulk_actions', bulkInput);
+  assert.equal(session.requests.length, 1);
+  assert.equal(reply.result.isError, true);
+  const result = reply.result.structuredContent;
+  assert.equal(result.status, 'partial');
+  assert.deepEqual(result.items.map(({ recordId, outcome }) => [recordId, outcome]), [['42', 'rejected'], ['V7', 'success']]);
+  assert.deepEqual(JSON.parse(reply.result.content[0].text), result);
+  assert.doesNotMatch(text(reply), /private receipt/);
+});
+
+test('bulk validation and approval size fail before elicitation', async (t) => {
+  const session = await setup();
+  t.after(() => session.server.close());
+  for (const input of [
+    { ...bulkInput, confirmed: true }, { ...bulkInput, actions: [{ ...bulkInput.actions[0], confirmed: true }] },
+    { ...bulkInput, actions: [{ section: '/admin/routes/', operation: 'create' }] },
+    { ...bulkInput, actions: [{ ...bulkInput.actions[0], fields: [{ name: 'password', value: 'x' }] }] },
+    { ...bulkInput, actions: [bulkInput.actions[0], { ...bulkInput.actions[1], recordId: '42', section: '/admin/scheduleview/' }] },
+  ]) {
+    const reply = await session.call('apply_ibos_bulk_actions', input);
+    assert.ok(reply.error || reply.result?.isError, text(reply));
+  }
+  assert.equal(session.calls.length, 0);
+  for (const value of [Array(4).fill('é'.repeat(1800)), ['<'.repeat(2000), '>'.repeat(100)]]) {
+    const reply = await session.call('apply_ibos_bulk_actions', { ...bulkInput,
+      actions: [{ ...bulkInput.actions[0], fields: [{ name: 'route', value }] }] });
+    assert.match(text(reply), /split/i);
+  }
+  assert.equal(session.requests.length, 0);
+  assert.deepEqual(session.calls.map(({ args }) => args.phase), ['preview']);
+});
+
+test('bulk review uses one escaped line per action and shows requested and resolved values', async (t) => {
+  const session = await setup({ response: { action: 'decline' }, runner: async () => ({
+    ...preview, title: 'Dispatch\n[link](https://example.org)', target: 'Today’s routes',
+    changes: [{ label: 'Destination', from: ['Old'], to: ['A', 'B'] }, { label: 'Enabled', from: true, to: false }],
+  }) });
+  t.after(() => session.server.close());
+  await session.call('apply_ibos_bulk_actions', { intent: 'Correct dispatch', actions: [{
+    ...bulkInput.actions[0], fields: [{ name: 'route', value: ['B', 'A'] }, { name: 'active', value: false }],
+  }] });
+  assert.equal(session.requests.length, 1);
+  const card = session.requests[0].message;
+  assert.ok(Buffer.byteLength(card) <= 12 * 1024);
+  assert.doesNotMatch(card, /\]\(https:|Dispatch\n/);
+  const line = card.split('\n').at(-1);
+  for (const part of ['edit', '/admin/scheduleview/', '42', 'Today’s routes', 'Destination', '"from": ["Old"]',
+    '"requested": ["B", "A"]', '"to": ["A", "B"]', '"from": true', '"to": false']) assert.ok(line.includes(part), part);
+});

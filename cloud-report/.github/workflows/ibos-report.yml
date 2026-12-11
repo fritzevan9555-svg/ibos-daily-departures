@@ -1,0 +1,53 @@
+name: iBOS daily report
+
+on:
+  schedule:
+    # 00:17 UTC is 07:17 WIB. Change this cron expression to reschedule.
+    - cron: '17 0 * * *'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Optional report date in YYYY-MM-DD format, defaults to today in Jakarta'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    if: ${{ github.event.repository.private == true && github.event.repository.fork == false && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      REPORT_DATE: ${{ inputs.date || '' }}
+    steps:
+      - name: Check out the private repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Validate the requested date
+        run: node report.mjs --check-date
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install Chromium
+        run: ./node_modules/.bin/playwright install --with-deps chromium --only-shell
+      - name: Test the offline browser with synthetic data
+        run: node report.mjs --check-browser
+      - name: Create the report
+        env:
+          IBOS_USERNAME: ${{ secrets.IBOS_USERNAME }}
+          IBOS_PASSWORD: ${{ secrets.IBOS_PASSWORD }}
+        run: node report.mjs
+      - name: Save the report to this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ibos-daily-report
+          path: report.md
+          if-no-files-found: error
+          retention-days: 1

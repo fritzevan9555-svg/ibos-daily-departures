@@ -1,7 +1,7 @@
 {
   "name": "ibos-daily-departures",
-  "version": "0.4.0",
-  "description": "Read iBOS departures, prepare trip drafts, and approve trip saves, supported admin changes, and interactions with visible controls in your signed-in iBOS browser workspace.",
+  "version": "0.5.0",
+  "description": "Read iBOS departures, search admin records, prepare trip drafts, and approve individual or bulk admin changes and workspace actions in your signed-in iBOS browser.",
   "author": {
     "name": "fritzevan9555-svg"
   }

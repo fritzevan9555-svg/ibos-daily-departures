@@ -10,7 +10,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / 'scripts/package-release.py'
 NAME = 'ibos-daily-departures'
-VERSION = '0.4.0'
+VERSION = '0.5.0'
 GENERIC_FILES = {
     '.agents/plugins/marketplace.json',
     '.antigravity-plugin/plugin.json',
@@ -29,6 +29,11 @@ GENERIC_FILES = {
     )},
 }
 MCPB_FILES = {'README.md', 'THIRD_PARTY_NOTICES.txt', 'dist/ibos.mjs', 'manifest.json'}
+CLOUD_NAME = 'ibos-cloud-report.zip'
+CLOUD_TEMPLATE_FILES = {
+    '.github/workflows/ibos-report.yml', 'README.md', 'package.json', 'package-lock.json', 'report.mjs',
+}
+CLOUD_SHARED_FILES = {'src/dates.mjs', 'src/live-departures.mjs'}
 
 
 def json_entry(archive, name):
@@ -41,14 +46,18 @@ class ReleaseTests(unittest.TestCase):
             target = Path(tmp)
             command = [sys.executable, str(SCRIPT), '--output-dir', str(target)]
             subprocess.run(command, cwd=ROOT, check=True, capture_output=True)
-            self.assertEqual({p.name for p in target.iterdir()}, {NAME + '.zip', NAME + '.mcpb'})
+            self.assertEqual({p.name for p in target.iterdir()}, {NAME + '.zip', NAME + '.mcpb', CLOUD_NAME})
             first = {p.name: p.read_bytes() for p in target.iterdir()}
             subprocess.run(command, cwd=ROOT, check=True, capture_output=True)
             self.assertEqual(first, {p.name: p.read_bytes() for p in target.iterdir()})
 
             with zipfile.ZipFile(target / (NAME + '.zip')) as generic, \
-                    zipfile.ZipFile(target / (NAME + '.mcpb')) as mcpb:
-                for archive, expected in ((generic, GENERIC_FILES), (mcpb, MCPB_FILES)):
+                    zipfile.ZipFile(target / (NAME + '.mcpb')) as mcpb, \
+                    zipfile.ZipFile(target / CLOUD_NAME) as cloud:
+                archives = (
+                    (generic, GENERIC_FILES), (mcpb, MCPB_FILES), (cloud, CLOUD_TEMPLATE_FILES | CLOUD_SHARED_FILES),
+                )
+                for archive, expected in archives:
                     self.assertEqual(set(archive.namelist()), expected)
                     self.assertEqual(archive.namelist(), sorted(expected))
                     for entry in archive.infolist():
@@ -99,6 +108,8 @@ class ReleaseTests(unittest.TestCase):
                     'operate_ibos_workspace',
                     'handoff_ibos_workspace',
                     'close_ibos_workspace',
+                    'search_ibos_admin',
+                    'apply_ibos_bulk_actions',
                 ])
                 for tool in bundle['tools']:
                     self.assertTrue(tool['description'].strip())
@@ -112,6 +123,10 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(generic.read(common), mcpb.read(common))
                 self.assertEqual(generic.read('THIRD_PARTY_NOTICES.txt'),
                                  (ROOT / 'plugins' / NAME / 'THIRD_PARTY_NOTICES.txt').read_bytes())
+                for path in CLOUD_TEMPLATE_FILES:
+                    self.assertEqual(cloud.read(path), (ROOT / 'cloud-report' / path).read_bytes())
+                for path in CLOUD_SHARED_FILES:
+                    self.assertEqual(cloud.read(path), (ROOT / path).read_bytes())
 
 
 if __name__ == '__main__':

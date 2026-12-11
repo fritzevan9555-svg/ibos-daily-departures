@@ -19,7 +19,11 @@ For a single dated departure, collect `date` in YYYY-MM-DD format, `time` in WIB
 
 Use `list_ibos_admin_sections` to discover visible sections. Use `browse_ibos_admin` with a section and optional page to find visible standard admin records. Use `inspect_ibos_form` to read the visible create, edit, or delete form and its field choices. Resolve any ambiguity about the target or proposed changes before calling `apply_ibos_admin_action`. This tool supports standard create, edit, and single-record delete operations within the signed-in account's actual privileges. The signed-in account, role, and form must stay the same through submission. For other visible iBOS controls, use the browser workspace described below.
 
-Each write requires approval for that specific operation in a host-provided MCP form in chat. Regular chat agreement and model-supplied approval flags alone cannot submit a change. Stop the operation if the user declines approval. Report success only after iBOS confirms the change or the user confirms a manual submission. If a network failure leaves the outcome uncertain, check iBOS before retrying.
+For search, call `search_ibos_admin` with a discovered section and a query. It scans a bounded number of standard list pages visible to the signed-in account. When the tool returns a continuation, reuse its `startPage` and `startOffset` with the same section and query.
+
+For a batch of supported create, edit, or delete operations, use `apply_ibos_bulk_actions` within the same signed-in account. Present the complete preview of every item in one host-provided MCP approval form. Report each returned outcome as `success`, `rejected`, `unknown`, or `not_started`. If any item has an ambiguous outcome, stop and check iBOS before retrying. Earlier items may already have completed.
+
+Single writes each require approval in a host-provided MCP form in chat. Regular chat agreement and model-supplied approval flags alone cannot submit a change. Stop the operation if the user declines approval. Report success only after iBOS confirms the change or the user confirms a manual submission. If a network failure leaves the outcome uncertain, check iBOS before retrying.
 
 ## Signed-in iBOS workspace
 
@@ -27,7 +31,11 @@ Use `open_ibos_workspace` and `inspect_ibos_workspace` to inspect the visible iB
 
 Use `operate_ibos_workspace` to click, fill, choose or select, check, press a keyboard key, or accept or dismiss a supported native dialog. Resolve ambiguity about the target and proposed action before proceeding. Each action through chat requires approval in the host's native MCP approval form. Stop if the user declines. Tool results describe the interaction. Inspect the resulting screen and look for iBOS confirmation before reporting that a change was saved. If the outcome is uncertain, check iBOS before retrying.
 
-Use `handoff_ibos_workspace` for the user to handle uploads, MFA, CAPTCHAs, and unsupported custom inputs in Ego Browser. Use `close_ibos_workspace` when finished. Keep credentials in the browser. Do not use external tabs, raw credentials, or broad agent-supplied JavaScript, URLs, or console commands. Workspace coverage depends on the visible interface and supported controls.
+Use the `upload` operation in `operate_ibos_workspace` to attach one exact local file to a visible file input. Use the explicit absolute file path the user provided as `value`. Ask the user to review the file path, size, and SHA-256 shown in the MCP approval. Attachment may start an upload immediately. Request separate approval for any subsequent submit action.
+
+Use the `export` operation in `operate_ibos_workspace` to download one file from a visible, supported control. Use the absolute path of the existing local destination directory the user specified as `value`. After the approved action completes, report the resulting local file path.
+
+Use `handoff_ibos_workspace` for the user to handle MFA, CAPTCHAs, and unsupported custom inputs in Ego Browser. Use `close_ibos_workspace` when finished. Keep credentials in the browser. Do not use external tabs, raw credentials, or broad agent-supplied JavaScript, URLs, or console commands. Workspace coverage depends on the visible interface and supported controls.
 
 Example request:
 
@@ -46,3 +54,5 @@ Example request:
 > Every day at 08:00 Asia/Jakarta, run locally in Codex desktop using iBOS Daily Departures. Get today’s WIB report and show the source, total departures, passengers, and capacity. Save a Markdown copy in the local directory I approve. Keep the report local.
 
 The scheduled run uses the same installed plugin and signed-in Ego Browser profile. It needs Codex desktop running and the user's machine awake and online. If the schedule cannot access the local plugin, ask the user to verify the local run environment in the desktop Automations view and that iBOS Daily Departures is enabled in the desktop plugin settings. Offer the report on demand in the local chat.
+
+If the user asks for GitHub Actions, use the `ibos-cloud-report.zip` starter in a new private repository. The user sets `IBOS_USERNAME` and `IBOS_PASSWORD` directly as GitHub Actions repository secrets for standard first-party iBOS sign-in. The template runs daily at 00:17 UTC (07:17 WIB) by default, supports a custom UTC cron and a manual run, and saves the Markdown report as a private run artifact. Accounts that require interactive MFA have no authorized cloud workflow yet. [Cloud template README](https://github.com/fritzevan9555-svg/ibos-daily-departures/blob/v0.5.0/cloud-report/README.md)
