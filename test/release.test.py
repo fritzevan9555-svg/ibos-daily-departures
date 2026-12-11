@@ -10,7 +10,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / 'scripts/package-release.py'
 NAME = 'ibos-daily-departures'
-VERSION = '0.3.0'
+VERSION = '0.4.0'
 GENERIC_FILES = {
     '.agents/plugins/marketplace.json',
     '.antigravity-plugin/plugin.json',
@@ -94,6 +94,11 @@ class ReleaseTests(unittest.TestCase):
                     'inspect_ibos_form',
                     'save_ibos_trip',
                     'apply_ibos_admin_action',
+                    'open_ibos_workspace',
+                    'inspect_ibos_workspace',
+                    'operate_ibos_workspace',
+                    'handoff_ibos_workspace',
+                    'close_ibos_workspace',
                 ])
                 for tool in bundle['tools']:
                     self.assertTrue(tool['description'].strip())

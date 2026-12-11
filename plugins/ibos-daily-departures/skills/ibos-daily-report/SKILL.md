@@ -1,6 +1,6 @@
 ---
 name: ibos-daily-report
-description: Use when someone wants to connect their iBOS account, prepare or save trips, work with supported iBOS admin records, read Jadwal Harian, or schedule daily reports.
+description: Use when someone wants to connect their iBOS account, prepare or save trips, work with supported iBOS admin records or a signed-in iBOS browser workspace, read Jadwal Harian, or schedule daily reports.
 ---
 
 # iBOS daily departures
@@ -17,9 +17,23 @@ Use `list_live_departures` for the user's daily iBOS departures, passenger count
 
 For a single dated departure, collect `date` in YYYY-MM-DD format, `time` in WIB, the exact `route` and `crewRows` option labels, and any optional `description`. Use `save_ibos_trip` when the user asks to save the trip and the host supports MCP form elicitation. For a draft or when the host lacks form approval, use `prepare_ibos_trip` to open the live draft. Ask the user to review it, complete any remaining fields, and press **Save** in iBOS.
 
-Use `list_ibos_admin_sections` to discover visible sections. Use `browse_ibos_admin` with a section and optional page to find visible standard admin records. Use `inspect_ibos_form` to read the visible create, edit, or delete form and its field choices. Resolve any ambiguity about the target or proposed changes before calling `apply_ibos_admin_action`. This tool supports standard create, edit, and single-record delete operations within the signed-in account's actual privileges. The signed-in account, role, and form must stay the same through submission. For unsupported custom interfaces, direct the user to the normal iBOS screen.
+Use `list_ibos_admin_sections` to discover visible sections. Use `browse_ibos_admin` with a section and optional page to find visible standard admin records. Use `inspect_ibos_form` to read the visible create, edit, or delete form and its field choices. Resolve any ambiguity about the target or proposed changes before calling `apply_ibos_admin_action`. This tool supports standard create, edit, and single-record delete operations within the signed-in account's actual privileges. The signed-in account, role, and form must stay the same through submission. For other visible iBOS controls, use the browser workspace described below.
 
 Each write requires approval for that specific operation in a host-provided MCP form in chat. Regular chat agreement and model-supplied approval flags alone cannot submit a change. Stop the operation if the user declines approval. Report success only after iBOS confirms the change or the user confirms a manual submission. If a network failure leaves the outcome uncertain, check iBOS before retrying.
+
+## Signed-in iBOS workspace
+
+Use `open_ibos_workspace` and `inspect_ibos_workspace` to inspect the visible iBOS screen and controls in the user's signed-in session. The workspace keeps the same browser session and account across calls. Visible same-origin iBOS controls remain subject to the account's actual iBOS permissions.
+
+Use `operate_ibos_workspace` to click, fill, choose or select, check, press a keyboard key, or accept or dismiss a supported native dialog. Resolve ambiguity about the target and proposed action before proceeding. Each action through chat requires approval in the host's native MCP approval form. Stop if the user declines. Tool results describe the interaction. Inspect the resulting screen and look for iBOS confirmation before reporting that a change was saved. If the outcome is uncertain, check iBOS before retrying.
+
+Use `handoff_ibos_workspace` for the user to handle uploads, MFA, CAPTCHAs, and unsupported custom inputs in Ego Browser. Use `close_ibos_workspace` when finished. Keep credentials in the browser. Do not use external tabs, raw credentials, or broad agent-supplied JavaScript, URLs, or console commands. Workspace coverage depends on the visible interface and supported controls.
+
+Example request:
+
+> Use my signed-in iBOS workspace to inspect the custom feature I describe. Show me the proposed steps for approval, carry out the approved steps, and compare the resulting screen with the change I requested.
+
+Continue using the optimized trip and standard admin form actions for normal workflows and the scheduled report workflow for recurring reports.
 
 ## Schedule only when requested
 

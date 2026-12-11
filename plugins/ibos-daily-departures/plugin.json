@@ -1,13 +1,13 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ibos-daily-departures",
-  "version": "0.3.0",
-  "description": "Read iBOS departures, prepare trips, and save trips or submit supported admin changes with approval through your signed-in Ego Browser session.",
+  "version": "0.4.0",
+  "description": "Read iBOS departures, prepare trip drafts, and approve trip saves, supported admin changes, and interactions with visible controls in your signed-in iBOS browser workspace.",
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "iBOS Daily Departures",
-        "shortDescription": "iBOS reports, trips, and admin actions",
+        "shortDescription": "iBOS reports, trips, admin, and browser workspace",
         "category": "Business & Operations"
       },
       "requires_local_executor": true

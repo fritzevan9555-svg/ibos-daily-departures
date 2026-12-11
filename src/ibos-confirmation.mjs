@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { acceptedContent, createRequestStateCodec, inputRequired, inputResponse } from '@modelcontextprotocol/server';
 import { z } from 'zod/v4';
+import { isWorkspaceId, workspaceHandoff } from './ibos-workspace-mcp.mjs';
 
 const lifetimeMs = 4 * 60 * 1000;
 const maximumPending = 100;
@@ -9,6 +10,18 @@ const acceptedSchema = z.strictObject({ confirmed: z.boolean() });
 const failure = (message) => ({ isError: true, content: [{ type: 'text', text: message }] });
 const declined = 'The iBOS action was not approved or the approval is no longer valid. No submission was started.';
 const unknown = 'iBOS did not confirm the result. Check iBOS before attempting again.';
+const workspaceUnknown = 'The browser could not confirm the action. Use inspect_ibos_workspace to check the current state before retrying.';
+const workspacePreviewFailed = 'The iBOS workspace action could not be safely previewed. No approval was requested.';
+const workspaceCommitFailures = {
+  changed: 'The iBOS account, page, or target changed after approval. Inspect the workspace before requesting approval again.',
+  access: 'iBOS workspace access changed or is unavailable. Check the current account in Ego Browser.',
+  not_found: 'The iBOS workspace or target is no longer available. Inspect the workspace before attempting again.',
+  field: 'The iBOS control no longer accepts the approved action. Inspect the workspace before attempting again.',
+  layout: 'The iBOS page could not be accessed. Inspect the workspace before attempting again.',
+  invalid: 'The iBOS workspace action was rejected. Inspect the workspace before attempting again.',
+  busy: 'The iBOS workspace is busy. Inspect it before requesting a new approval.',
+  handoff: workspaceHandoff,
+};
 
 function hasFormCapability(capabilities) {
   const elicitation = capabilities?.elicitation;
@@ -36,29 +49,50 @@ function validValue(value) {
     (Array.isArray(value) && value.length <= 100 && value.every(text));
 }
 
-function validPreview(preview, args) {
+function validPreview(preview, args, workspace) {
   return preview && preview.status === 'ok' && validText(preview.account, 256) &&
     validText(preview.title, 512) && validText(preview.target, 1000) &&
     validText(preview.fingerprint, 256) && Array.isArray(preview.changes) &&
-    preview.changes.length === args.fields.length && preview.changes.every((change) =>
+    (workspace ? preview.changes.length <= 1 : preview.changes.length === args.fields.length) &&
+    preview.changes.every((change) =>
       change && typeof change === 'object' && validText(change.label, 512) &&
       Object.hasOwn(change, 'to') && validValue(change.to) &&
       (!Object.hasOwn(change, 'from') || validValue(change.from)));
 }
 
-function approvalMessage(args, preview) {
+function safePathname(value) {
+  if (typeof value !== 'string' || value.length > 2048) return undefined;
+  const [path] = value.split(/[?#]/, 1);
+  if (/^\/(?:[a-zA-Z0-9._~-]+\/)*[a-zA-Z0-9._~-]*$/.test(path) && !/(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) return path;
+}
+
+function approvalMessage(args, preview, workspace) {
   const lines = [
     'Review this iBOS action before approving.',
     'Site: ibos.id',
     `Account: ${quote(preview.account)}`,
-    `Section: ${quote(args.section)}`,
-    `Operation: ${quote(args.operation)}`,
-    `Title: ${quote(preview.title)}`,
-    `Target: ${quote(preview.target)}`,
   ];
-  if (args.recordId !== undefined) lines.push(`Record ID: ${quote(args.recordId)}`);
-  if (args.section === '/admin/scheduleview/') lines.push('Time zone: WIB (Asia/Jakarta), 24-hour time');
-  if (preview.changes.length) lines.push('Fields and values (JSON):');
+  if (workspace) {
+    const path = safePathname(preview.path);
+    if (path !== undefined) lines.push(`Page: ${quote(path)}`);
+    lines.push(
+      `Title: ${quote(preview.title)}`,
+      `Target: ${quote(preview.target)}`,
+      `Operation: ${quote(args.operation)}`,
+      `Purpose: ${quote(args.intent)}`,
+    );
+    if (args.value !== undefined) lines.push(`Requested value: ${quote(args.value)}`);
+  } else {
+    lines.push(
+      `Section: ${quote(args.section)}`,
+      `Operation: ${quote(args.operation)}`,
+      `Title: ${quote(preview.title)}`,
+      `Target: ${quote(preview.target)}`,
+    );
+    if (args.recordId !== undefined) lines.push(`Record ID: ${quote(args.recordId)}`);
+    if (args.section === '/admin/scheduleview/') lines.push('Time zone: WIB (Asia/Jakarta), 24-hour time');
+  }
+  if (preview.changes.length) lines.push(workspace ? 'Previewed change (JSON):' : 'Fields and values (JSON):');
   for (const change of preview.changes) {
     const parts = [`"label": ${quote(change.label)}`];
     if (Object.hasOwn(change, 'from')) parts.push(`"from": ${quote(change.from)}`);
@@ -68,8 +102,8 @@ function approvalMessage(args, preview) {
   return lines.join('\n');
 }
 
-export function createIbosConfirmation(runIbosForm) {
-  if (typeof runIbosForm !== 'function') throw new TypeError('A browser runner is required');
+export function createIbosConfirmation(runAction) {
+  if (typeof runAction !== 'function') throw new TypeError('A browser runner is required');
   const codec = createRequestStateCodec({ key: randomBytes(32), ttlSeconds: lifetimeMs / 1000,
     bind: (ctx) => ctx.mcpReq.method });
   const pending = new Map();
@@ -93,6 +127,7 @@ export function createIbosConfirmation(runIbosForm) {
     const signal = ctx.mcpReq.signal;
     const state = ctx.mcpReq.requestState();
     const response = inputResponse(ctx.mcpReq.inputResponses, 'approval');
+    const workspace = isWorkspaceId(args.workspaceId);
     const snapshot = JSON.stringify(args);
     // A trip and a generic create can describe the same operation.
     const key = snapshot;
@@ -112,7 +147,16 @@ export function createIbosConfirmation(runIbosForm) {
       committing.add(entry.key);
       try {
         if (signal.aborted) return failure(declined);
-        const result = await runIbosForm({ ...JSON.parse(entry.snapshot), phase: 'commit', expectedFingerprint: entry.fingerprint }, { signal });
+        const result = await runAction({ ...JSON.parse(entry.snapshot), phase: 'commit', expectedFingerprint: entry.fingerprint }, { signal });
+        if (workspace) {
+          if (result?.status !== 'ok') return failure(Object.hasOwn(workspaceCommitFailures, result?.status)
+            ? workspaceCommitFailures[result.status] : workspaceUnknown);
+          const safeResult = {
+            status: 'ok',
+            message: 'The browser completed the approved UI interaction. Use inspect_ibos_workspace to verify the resulting state before reporting a save or taking another action.',
+          };
+          return { content: [{ type: 'text', text: JSON.stringify(safeResult) }], structuredContent: safeResult };
+        }
         if (result?.status !== 'ok') {
           const messages = {
             changed: 'The iBOS account or form changed after approval. No submission was started.',
@@ -128,21 +172,26 @@ export function createIbosConfirmation(runIbosForm) {
         if (typeof result.message === 'string' && result.message.length <= 2000) safeResult.message = result.message;
         return { content: [{ type: 'text', text: JSON.stringify(safeResult) }], structuredContent: safeResult };
       } catch {
-        return failure(unknown);
+        return failure(workspace ? workspaceUnknown : unknown);
       } finally {
         committing.delete(entry.key);
       }
     }
 
     if (signal.aborted) return failure(declined);
-    if (!hasFormCapability(clientCapabilities)) return failure('This client cannot present an iBOS approval form. Use prepare_ibos_trip for a manual trip handoff.');
+    if (!hasFormCapability(clientCapabilities)) return failure(workspace
+      ? `This client cannot present an iBOS approval form. ${workspaceHandoff}`
+      : 'This client cannot present an iBOS approval form. Use prepare_ibos_trip for a manual trip handoff.');
     if (pending.size + preparing.size >= maximumPending || preparing.has(key) || committing.has(key) ||
         [...pending.values()].some((entry) => entry.key === key)) return failure('An iBOS action is already pending or the approval queue is full.');
     preparing.add(key);
     try {
-      const preview = await runIbosForm({ ...JSON.parse(snapshot), phase: 'preview' }, { signal });
+      const preview = await runAction({ ...JSON.parse(snapshot), phase: 'preview' }, { signal });
       if (signal.aborted) return failure(declined);
-      if (!validPreview(preview, args)) return failure('The iBOS form could not be safely previewed. No approval was requested.');
+      if (!validPreview(preview, args, workspace)) {
+        if (workspace) return failure(preview?.status === 'handoff' ? workspaceHandoff : workspacePreviewFailed);
+        return failure('The iBOS form could not be safely previewed. No approval was requested.');
+      }
       const expires = Date.now() + lifetimeMs;
       cleanExpired(Date.now());
       if (pending.size >= maximumPending) return failure('The iBOS approval queue is full.');
@@ -158,14 +207,14 @@ export function createIbosConfirmation(runIbosForm) {
           return failure(declined);
         }
         return inputRequired({ requestState, inputRequests: { approval: inputRequired.elicit({
-          message: approvalMessage(args, preview), requestedSchema,
+          message: approvalMessage(args, preview, workspace), requestedSchema,
         }) } });
       } catch {
         remove(id);
         return failure('The iBOS approval form could not be prepared. No submission was started.');
       }
     } catch {
-      return failure('The iBOS form could not be safely previewed. No approval was requested.');
+      return failure(workspace ? workspacePreviewFailed : 'The iBOS form could not be safely previewed. No approval was requested.');
     } finally {
       preparing.delete(key);
     }

@@ -17,6 +17,11 @@ const readJson = async (url) => JSON.parse(await readFile(url, 'utf8'));
 const runFile = promisify(execFile);
 
 test('marketplace identifies one portable, local plugin', async () => {
+  const packageManifest = await readJson(new URL('package.json', root));
+  const lock = await readJson(new URL('package-lock.json', root));
+  assert.equal(packageManifest.version, '0.4.0');
+  assert.equal(lock.version, packageManifest.version);
+  assert.equal(lock.packages[''].version, packageManifest.version);
   const marketplace = await readJson(new URL('.agents/plugins/marketplace.json', root));
   assert.equal(marketplace.name, 'ibos-tools');
   assert.equal(marketplace.interface.displayName, 'iBOS Tools');
@@ -29,7 +34,7 @@ test('marketplace identifies one portable, local plugin', async () => {
   const manifest = await readJson(new URL('plugin.json', plugin));
   assert.equal(manifest.$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
   assert.equal(manifest.name, name);
-  assert.equal(manifest.version, '0.3.0');
+  assert.equal(manifest.version, packageManifest.version);
   assert.equal(manifest.extensions['com.openai'].requires_local_executor, true);
   assert.equal(manifest.extensions['com.openai'].interface.displayName, 'iBOS Daily Departures');
   const config = await readJson(new URL('mcp.json', plugin));
@@ -142,6 +147,7 @@ function testStandaloneBundle(label, prepare) {
     });
     const init = await receive(1);
     assert.equal(init.serverInfo.name, name);
+    assert.equal(init.serverInfo.version, '0.4.0');
     send({ method: 'notifications/initialized' });
     send({ id: 2, method: 'tools/list' });
     const { tools } = await receive(2);
@@ -153,6 +159,11 @@ function testStandaloneBundle(label, prepare) {
       'inspect_ibos_form',
       'save_ibos_trip',
       'apply_ibos_admin_action',
+      'open_ibos_workspace',
+      'inspect_ibos_workspace',
+      'operate_ibos_workspace',
+      'handoff_ibos_workspace',
+      'close_ibos_workspace',
     ]);
     const reportTool = tools.find(({ name: toolName }) => toolName === 'list_live_departures');
     const adminTool = tools.find(({ name: toolName }) => toolName === 'list_ibos_admin_sections');

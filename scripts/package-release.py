@@ -10,7 +10,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 NAME = 'ibos-daily-departures'
 PLUGIN = Path('plugins') / NAME
-EXPECTED_VERSION = '0.3.0'
+EXPECTED_VERSION = '0.4.0'
 TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 
 
@@ -78,6 +78,11 @@ def main():
             {'name': 'inspect_ibos_form', 'description': 'Inspect visible create, edit, or delete forms and their field choices.'},
             {'name': 'save_ibos_trip', 'description': 'Save a dated trip after approval in the host MCP form.'},
             {'name': 'apply_ibos_admin_action', 'description': 'Submit a supported create, edit, or single-record delete after approval in the host MCP form.'},
+            {'name': 'open_ibos_workspace', 'description': 'Open the signed-in iBOS browser workspace for the current account.'},
+            {'name': 'inspect_ibos_workspace', 'description': 'Inspect visible iBOS controls in the current workspace.'},
+            {'name': 'operate_ibos_workspace', 'description': 'Click, fill, select, check, press a key, or respond to a supported native dialog in iBOS after native MCP approval.'},
+            {'name': 'handoff_ibos_workspace', 'description': 'Hand the current iBOS workspace to the user in Ego Browser for manual steps.'},
+            {'name': 'close_ibos_workspace', 'description': 'Close the current iBOS workspace.'},
         ],
         'server': {
             'type': 'node',

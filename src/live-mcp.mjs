@@ -6,6 +6,8 @@ import { formatLiveReport, getLiveDepartures } from './live-departures.mjs';
 import { validateDate } from './dates.mjs';
 import { createIbosConfirmation } from './ibos-confirmation.mjs';
 import { runIbosForm as defaultRunner } from './ibos-form-workflow.mjs';
+import { createIbosWorkspace } from './ibos-workspace.mjs';
+import { isWorkspaceId, registerIbosWorkspaceTools } from './ibos-workspace-mcp.mjs';
 
 const excludedSection = /[\/_-](?:new|edit|delete|remove|action|create|add|logout|login|signin|signout|account|profile|users?|password|auth|settings)(?:view|s|[\/_-]|$)/i;
 const section = z.string().max(256).regex(/^\/admin\/(?:[a-zA-Z0-9_-]+\/)+$/)
@@ -36,9 +38,15 @@ function validFields(items) {
   return true;
 }
 
-export function createLiveMcp(runIbosForm = defaultRunner) {
-    const { serverOptions, submit } = createIbosConfirmation(runIbosForm);
-    const server = new McpServer({ name: 'ibos-daily-departures', version: '0.3.0' }, serverOptions);
+export function createLiveMcp(runIbosForm = defaultRunner, runWorkspace = createIbosWorkspace()) {
+    if (typeof runIbosForm !== 'function' || typeof runWorkspace !== 'function') {
+      throw new TypeError('A browser runner is required');
+    }
+    const runApprovedAction = (input, options) => isWorkspaceId(input.workspaceId)
+      ? runWorkspace(input, options)
+      : runIbosForm(input, options);
+    const { serverOptions, submit } = createIbosConfirmation(runApprovedAction);
+    const server = new McpServer({ name: 'ibos-daily-departures', version: '0.4.0' }, serverOptions);
     server.registerTool('list_live_departures', {
       description: 'Read daily iBOS departure times, routes, passenger counts, and capacity using the local Ego Browser session.',
       inputSchema: z.strictObject({
@@ -152,6 +160,7 @@ export function createLiveMcp(runIbosForm = defaultRunner) {
       const canonical = { ...input, fields: input.fields ?? [] };
       return submit('apply_ibos_admin_action', canonical, ctx, capabilities(ctx));
     });
+    registerIbosWorkspaceTools(server, runWorkspace, submit, capabilities);
     return server;
 }
 

@@ -1,7 +1,7 @@
 {
   "name": "ibos-daily-departures",
-  "version": "0.3.0",
-  "description": "Read iBOS departures, prepare trips, and save trips or submit supported admin changes with approval through your signed-in Ego Browser session.",
+  "version": "0.4.0",
+  "description": "Read iBOS departures, prepare trip drafts, and approve trip saves, supported admin changes, and interactions with visible controls in your signed-in iBOS browser workspace.",
   "author": {
     "name": "fritzevan9555-svg"
   }

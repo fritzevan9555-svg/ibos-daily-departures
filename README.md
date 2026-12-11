@@ -1,6 +1,6 @@
 # iBOS Daily Departures
 
-Use your signed-in iBOS session in Ego Browser to read **Jadwal Harian**, prepare or save dated trips, and work with supported admin records. This independent integration runs on your computer and uses your iBOS account’s existing privileges.
+Use your signed-in iBOS session in Ego Browser to read **Jadwal Harian**, prepare or save dated trips, work with supported admin records, and inspect and operate visible iBOS controls in a browser workspace. This independent integration runs on your computer and uses your iBOS account’s existing privileges.
 
 ## Install
 
@@ -8,10 +8,10 @@ Install and onboard [Ego Browser](https://lite.ego.app/), then open [iBOS](https
 
 | App | Download | Installation |
 | --- | --- | --- |
-| Claude Desktop on macOS or Windows | [Claude extension (.mcpb)](https://github.com/fritzevan9555-svg/ibos-daily-departures/releases/download/v0.3.0/ibos-daily-departures.mcpb) | Open the downloaded file, or choose **Settings > Desktop app > Manage Extensions > Advanced settings > Install Extension** and select it. Claude Desktop provides Node for the extension. [Claude installation guide](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop) |
-| Codex Desktop | [Plugin ZIP](https://github.com/fritzevan9555-svg/ibos-daily-departures/releases/download/v0.3.0/ibos-daily-departures.zip) | Unzip, open **Open in Codex.html**, then click **Open in Codex** and review the install screen. Keep the extracted files together. [Codex local plugin links](https://learn.chatgpt.com/docs/app/commands#local-plugin) |
-| Grok Build | [Plugin ZIP](https://github.com/fritzevan9555-svg/ibos-daily-departures/releases/download/v0.3.0/ibos-daily-departures.zip) | Unzip. Under **Customize > Plugins > Import from Disk**, select the `ibos-daily-departures` folder inside `grok-build`. [Grok Build plugins](https://docs.grok.com/build/agents-window/plugins) |
-| Google Antigravity App | [Plugin ZIP](https://github.com/fritzevan9555-svg/ibos-daily-departures/releases/download/v0.3.0/ibos-daily-departures.zip) | Unzip and place the extracted folder in your project's `.agents/plugins/` directory. Open the project in Antigravity and check **Customizations > Installed**. [Antigravity local plugins](https://antigravity.google/docs/plugins/#manual-plugin-installation) |
+| Claude Desktop on macOS or Windows | [Claude extension (.mcpb)](https://github.com/fritzevan9555-svg/ibos-daily-departures/releases/download/v0.4.0/ibos-daily-departures.mcpb) | Open the downloaded file, or choose **Settings > Desktop app > Manage Extensions > Advanced settings > Install Extension** and select it. Claude Desktop provides Node for the extension. [Claude installation guide](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop) |
+| Codex Desktop | [Plugin ZIP](https://github.com/fritzevan9555-svg/ibos-daily-departures/releases/download/v0.4.0/ibos-daily-departures.zip) | Unzip, open **Open in Codex.html**, then click **Open in Codex** and review the install screen. Keep the extracted files together. [Codex local plugin links](https://learn.chatgpt.com/docs/app/commands#local-plugin) |
+| Grok Build | [Plugin ZIP](https://github.com/fritzevan9555-svg/ibos-daily-departures/releases/download/v0.4.0/ibos-daily-departures.zip) | Unzip. Under **Customize > Plugins > Import from Disk**, select the `ibos-daily-departures` folder inside `grok-build`. [Grok Build plugins](https://docs.grok.com/build/agents-window/plugins) |
+| Google Antigravity App | [Plugin ZIP](https://github.com/fritzevan9555-svg/ibos-daily-departures/releases/download/v0.4.0/ibos-daily-departures.zip) | Unzip and place the extracted folder in your project's `.agents/plugins/` directory. Open the project in Antigravity and check **Customizations > Installed**. [Antigravity local plugins](https://antigravity.google/docs/plugins/#manual-plugin-installation) |
 
 The ZIP-based hosts need Node.js 24 or newer available on the host's PATH. Install Ego Browser and complete its onboarding on the same computer. Your host must permit local MCP processes. On macOS, if the app does not inherit your shell PATH, the plugin also tries Ego Browser's usual `~/.local/bin/ego-browser` location.
 
@@ -46,7 +46,19 @@ In a local chat, you can ask:
 
 `save_ibos_trip` takes a `date` (YYYY-MM-DD), a departure `time` in WIB, the exact `route` and `crewRows` option labels, and an optional `description`. Each write requires your explicit approval in an MCP form presented in chat. Your host must support MCP form elicitation. Agreement in a regular chat message and model-supplied approval flags alone cannot authorize submission. If your host lacks form approval, `prepare_ibos_trip` opens a live draft in **Admin > Schedule > Create**. Review the draft, complete any remaining fields, and press **Save** in iBOS.
 
-Ask `list_ibos_admin_sections` which sections your account can open. Use `browse_ibos_admin` with a section and optional page to view standard admin records, and `inspect_ibos_form` to see the visible create, edit, or delete form and available field choices. `apply_ibos_admin_action` can submit a standard create, edit, or single-record delete after approval for that operation, subject to your actual iBOS privileges. The signed-in account, role, and form must stay the same through submission. Use the normal iBOS screens for unsupported custom interfaces. If a network failure leaves the outcome uncertain, check iBOS before retrying.
+Ask `list_ibos_admin_sections` which sections your account can open. Use `browse_ibos_admin` with a section and optional page to view standard admin records, and `inspect_ibos_form` to see the visible create, edit, or delete form and available field choices. `apply_ibos_admin_action` can submit a standard create, edit, or single-record delete after approval for that operation, subject to your actual iBOS privileges. The signed-in account, role, and form must stay the same through submission. Use the browser workspace described below for other visible iBOS controls. If a network failure leaves the outcome uncertain, check iBOS before retrying.
+
+## Use the browser workspace
+
+For a custom feature available to your signed-in account, ask in a local chat:
+
+> Use my signed-in iBOS workspace to inspect the custom feature I describe. Show me the proposed steps for approval, carry out the approved steps, and compare the resulting screen with the change I requested.
+
+`open_ibos_workspace` opens the workspace, and `inspect_ibos_workspace` reads the visible iBOS screen and controls. `operate_ibos_workspace` can click, fill, choose or select, check, press a keyboard key, and accept or dismiss a supported native dialog. Actions performed through chat require your approval in the host's native MCP approval form. Review each proposed action before approving it. The workspace keeps the same browser session and account across calls, and visible same-origin iBOS controls remain subject to the account's actual iBOS permissions. Tool results describe the interaction, so inspect the resulting screen and check for iBOS confirmation to verify that a change was saved.
+
+Use `handoff_ibos_workspace` to take over in Ego Browser for uploads, MFA, CAPTCHAs, and unsupported custom inputs. Use `close_ibos_workspace` when finished. Keep credentials in the browser. The workspace does not use external tabs or accept arbitrary agent-supplied JavaScript, URLs, or console commands. Coverage depends on the visible interface and supported controls.
+
+For regular trips and standard admin forms, continue using the optimized trip and admin actions above. Use the scheduled report workflow below for recurring reports.
 
 ## Schedule a report
 
