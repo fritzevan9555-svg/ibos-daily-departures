@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'">
+  <title>iBOS Daily Departures</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      background: Canvas;
+      color: CanvasText;
+      font: 1rem / 1.5 system-ui, sans-serif;
+      overflow-wrap: anywhere;
+    }
+    main {
+      max-inline-size: 34rem;
+      margin-inline: auto;
+      padding: clamp(1rem, 5vw, 3rem);
+    }
+    h1 {
+      margin: 0;
+      font-size: clamp(1.75rem, 5vw, 2.5rem);
+      line-height: 1.2;
+    }
+    a:not([hidden]) {
+      display: inline-flex;
+      align-items: center;
+      box-sizing: border-box;
+      min-block-size: 44px;
+      max-inline-size: 100%;
+      padding: 0.5rem 1rem;
+      border: 1px solid CanvasText;
+      border-radius: 0.4rem;
+      background: CanvasText;
+      color: Canvas;
+      font-weight: 650;
+    }
+    a:focus-visible {
+      outline: 3px solid CanvasText;
+      outline-offset: 4px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>iBOS Daily Departures</h1>
+    <p id="instructions" hidden>Open this file from the extracted ZIP folder and click Open in Codex. Then review and install the plugin in the app.</p>
+    <a id="open" hidden>Open in Codex</a>
+    <p id="error" role="alert" hidden></p>
+    <noscript><p>Enable JavaScript in your browser, then reopen this file from the extracted ZIP folder.</p></noscript>
+  </main>
+  <script>
+    try {
+      if (location.protocol !== 'file:' || location.hostname) throw new Error();
+      const marketplace = new URL('.agents/plugins/marketplace.json', location.href);
+      let absolutePath = decodeURIComponent(marketplace.pathname);
+      if (/^\/[/\\]/.test(absolutePath)) throw new Error();
+      if (/^\/[a-z]:\//i.test(absolutePath)) {
+        absolutePath = absolutePath.slice(1).replaceAll('/', '\\');
+      }
+      const link = new URL('codex://plugins/ibos-daily-departures');
+      link.searchParams.set('marketplacePath', absolutePath);
+      const anchor = document.getElementById('open');
+      anchor.href = link.href;
+      document.getElementById('instructions').hidden = false;
+      anchor.hidden = false;
+    } catch {
+      const error = document.getElementById('error');
+      error.textContent = 'Extract the ZIP to a local folder, then open “Open in Codex.html” directly from that folder.';
+      error.hidden = false;
+    }
+  </script>
+</body>
+</html>

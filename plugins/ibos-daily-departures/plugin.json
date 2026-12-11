@@ -1,13 +1,13 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ibos-daily-departures",
-  "version": "0.1.0",
-  "description": "Read daily iBOS departures through your local Ego Browser session.",
+  "version": "0.2.0",
+  "description": "Read iBOS departures, check admin sections, and prepare trips through your signed-in Ego Browser session.",
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "iBOS Daily Departures",
-        "shortDescription": "Live iBOS departure reports",
+        "shortDescription": "iBOS reports and trip drafts",
         "category": "Business & Operations"
       },
       "requires_local_executor": true

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ibos-daily-departures": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/dist/ibos.mjs", "mcp"]
+    }
+  }
+}

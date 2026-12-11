@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { formatLiveReport, getLiveDepartures, readReportPage } from '../src/live-departures.mjs';
 import { runLiveReport } from '../src/index.mjs';
 import { jakartaDate, validateDate } from '../src/dates.mjs';
@@ -164,6 +166,48 @@ test('child process failures and unmarked output cannot leak CLI data', async ()
     await assert.rejects(getLiveDepartures(date, execute), (error) =>
       /unavailable/i.test(error.message) && !error.message.includes(secret));
   }
+});
+
+test('macOS retries the installed Ego Browser path only when PATH lookup fails', async (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  const calls = [];
+  const marker = 'IBOS_LIVE_REPORT_JSON ' + JSON.stringify({
+    status: 'ok', date, departures: [{ departureTime: '07:25', route: 'Fable Wharf', passengers: 3, capacity: 19 }],
+  });
+  const result = await getLiveDepartures(date, async (file, args, options) => {
+    calls.push({ file, args, options });
+    if (calls.length === 1) throw Object.assign(new Error('private diagnostic'), { code: 'ENOENT' });
+    return { stdout: marker, stderr: '' };
+  });
+  assert.equal(result.totals.departures, 1);
+  assert.deepEqual(calls.map(({ file }) => file), ['ego-browser', join(homedir(), '.local', 'bin', 'ego-browser')]);
+  assert.deepEqual(calls[0].args, calls[1].args);
+  assert.deepEqual(calls[0].options, calls[1].options);
+  assert.equal(calls[1].options.shell, false);
+
+  let attempts = 0;
+  await assert.rejects(getLiveDepartures(date, async () => {
+    attempts++;
+    throw Object.assign(new Error('private diagnostic'), { code: 'EACCES' });
+  }), (error) => /unavailable/i.test(error.message) && !error.message.includes('private diagnostic'));
+  assert.equal(attempts, 1);
+
+  attempts = 0;
+  await assert.rejects(getLiveDepartures(date, async () => {
+    attempts++;
+    throw Object.assign(new Error('private diagnostic'), { code: attempts === 1 ? 'ENOENT' : 'EACCES' });
+  }), (error) => /unavailable/i.test(error.message) && !error.message.includes('private diagnostic'));
+  assert.equal(attempts, 2);
+
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  attempts = 0;
+  await assert.rejects(getLiveDepartures(date, async () => {
+    attempts++;
+    throw Object.assign(new Error('private diagnostic'), { code: 'ENOENT' });
+  }), /Ego Browser.*PATH/i);
+  assert.equal(attempts, 1);
 });
 
 test('date validation uses the calendar and the default changes at midnight WIB', () => {

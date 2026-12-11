@@ -14,7 +14,7 @@ const result = await build({
   bundle: true,
   format: 'esm',
   platform: 'node',
-  target: 'node24',
+  target: 'node22',
   sourcemap: false,
   minify: true,
   legalComments: 'inline',

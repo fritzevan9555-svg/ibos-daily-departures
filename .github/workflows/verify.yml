@@ -22,9 +22,16 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: npm run package
       - run: npm test
       - name: Verify checked-in package outputs
         run: |
           set -- plugins/ibos-daily-departures/dist/ibos.mjs plugins/ibos-daily-departures/THIRD_PARTY_NOTICES.txt
           git ls-files --error-unmatch -- "$@"
           git diff --exit-code -- "$@"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Verify extracted Node 22 payloads
+        run: node --test test/package.test.mjs

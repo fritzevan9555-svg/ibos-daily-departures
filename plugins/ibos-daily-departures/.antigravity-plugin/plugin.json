@@ -1,0 +1,8 @@
+{
+  "name": "ibos-daily-departures",
+  "version": "0.2.0",
+  "description": "Read iBOS departures, check admin sections, and prepare trips through your signed-in Ego Browser session.",
+  "author": {
+    "name": "fritzevan9555-svg"
+  }
+}

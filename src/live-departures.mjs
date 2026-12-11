@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { jakartaDate, validateDate } from './dates.mjs';
 
@@ -115,12 +117,19 @@ export async function getLiveDepartures(date = jakartaDate(), execute = runEgoBr
 
   let output;
   try {
-    output = await execute('ego-browser', ['nodejs', '-e', browserScript(date, sourceUrl)], {
+    const args = ['nodejs', '-e', browserScript(date, sourceUrl)];
+    const options = {
       encoding: 'utf8',
       shell: false,
       timeout: 55_000,
       maxBuffer: 2 * 1024 * 1024,
-    });
+    };
+    try {
+      output = await execute('ego-browser', args, options);
+    } catch (error) {
+      if (error?.code !== 'ENOENT' || process.platform !== 'darwin') throw error;
+      output = await execute(join(homedir(), '.local', 'bin', 'ego-browser'), args, options);
+    }
   } catch (error) {
     if (error?.code === 'ENOENT') {
       throw new Error(`${unavailable}. Ensure Ego Browser is installed and ego-browser is on PATH.`);

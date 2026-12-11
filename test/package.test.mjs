@@ -14,6 +14,7 @@ const root = new URL('../', import.meta.url);
 const plugin = new URL('plugins/' + name + '/', root);
 const bundle = new URL('dist/ibos.mjs', plugin);
 const readJson = async (url) => JSON.parse(await readFile(url, 'utf8'));
+const runFile = promisify(execFile);
 
 test('marketplace identifies one portable, local plugin', async () => {
   const marketplace = await readJson(new URL('.agents/plugins/marketplace.json', root));
@@ -28,7 +29,7 @@ test('marketplace identifies one portable, local plugin', async () => {
   const manifest = await readJson(new URL('plugin.json', plugin));
   assert.equal(manifest.$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
   assert.equal(manifest.name, name);
-  assert.equal(manifest.version, '0.1.0');
+  assert.equal(manifest.version, '0.2.0');
   assert.equal(manifest.extensions['com.openai'].requires_local_executor, true);
   assert.equal(manifest.extensions['com.openai'].interface.displayName, 'iBOS Daily Departures');
   const config = await readJson(new URL('mcp.json', plugin));
@@ -90,12 +91,11 @@ async function syntheticEgoBrowser() {
   }), { log: (line) => process.stderr.write(line + '\n') });
 }
 
-test('shipped bundle runs outside the checkout, starts MCP and lists its read-only tool',
-  { timeout: 10_000 }, async (t) => {
+function testStandaloneBundle(label, prepare) {
+  test(`${label} runs independently and exposes the read-only MCP tool`, { timeout: 10_000 }, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), 'ibos-package-'));
     t.after(() => rm(directory, { recursive: true, force: true }));
-    const target = join(directory, 'ibos.mjs');
-    await copyFile(fileURLToPath(bundle), target);
+    const target = await prepare(directory);
     const env = { ...process.env };
     delete env.NODE_PATH;
     delete env.NODE_OPTIONS;
@@ -107,7 +107,7 @@ test('shipped bundle runs outside the checkout, starts MCP and lists its read-on
     }
     const options = { cwd: directory, env, shell: false };
 
-    const runReport = (date) => promisify(execFile)(process.execPath, [target, 'report', date], options);
+    const runReport = (date) => runFile(process.execPath, [target, 'report', date], options);
     await assert.rejects(runReport('2040-02-30'),
       (error) => error.code === 1 && /real calendar date/i.test(error.stderr));
 
@@ -118,6 +118,8 @@ test('shipped bundle runs outside the checkout, starts MCP and lists its read-on
     }
 
     const child = spawn(process.execPath, [target, 'mcp'], { ...options, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
     const closed = once(child, 'close');
     t.after(async () => {
       child.kill();
@@ -143,10 +145,16 @@ test('shipped bundle runs outside the checkout, starts MCP and lists its read-on
     send({ method: 'notifications/initialized' });
     send({ id: 2, method: 'tools/list' });
     const { tools } = await receive(2);
-    assert.deepEqual(tools.map(({ name: toolName }) => toolName), ['list_live_departures']);
-    assert.equal(tools[0].annotations.readOnlyHint, true);
-    assert.equal(tools[0].inputSchema.properties.date.type, 'string');
-    assert.ok(!tools[0].inputSchema.required?.includes('date'));
+    assert.deepEqual(tools.map(({ name: toolName }) => toolName), ['list_live_departures', 'list_ibos_admin_sections', 'prepare_ibos_trip']);
+    const reportTool = tools.find(({ name: toolName }) => toolName === 'list_live_departures');
+    const adminTool = tools.find(({ name: toolName }) => toolName === 'list_ibos_admin_sections');
+    const tripTool = tools.find(({ name: toolName }) => toolName === 'prepare_ibos_trip');
+    assert.equal(reportTool.annotations.readOnlyHint, true);
+    assert.equal(reportTool.inputSchema.properties.date.type, 'string');
+    assert.ok(!reportTool.inputSchema.required?.includes('date'));
+    assert.equal(adminTool.annotations.readOnlyHint, true);
+    assert.equal(tripTool.annotations.readOnlyHint, false);
+    assert.equal(tripTool.annotations.destructiveHint, false);
     if (process.platform !== 'win32') {
       send({ id: 3, method: 'tools/call', params: { name: 'list_live_departures', arguments: { date: '2040-02-29' } } });
       const report = await receive(3);
@@ -157,4 +165,22 @@ test('shipped bundle runs outside the checkout, starts MCP and lists its read-on
     }
     child.stdin.end();
     assert.deepEqual(await closed, [0, null]);
+    assert.equal(stderr, '');
   });
+}
+
+testStandaloneBundle('The checked-in bundle', async (directory) => {
+  const target = join(directory, 'ibos.mjs');
+  await copyFile(bundle, target);
+  return target;
+});
+
+for (const asset of [`${name}.mcpb`, `${name}.zip`]) {
+  testStandaloneBundle(`The extracted ${asset} bundle`, async (directory) => {
+    const artifacts = join(directory, 'artifacts');
+    const extracted = join(directory, 'Extracted Plugin');
+    await runFile('python3', [fileURLToPath(new URL('scripts/package-release.py', root)), '--output-dir', artifacts]);
+    await runFile('python3', ['-m', 'zipfile', '-e', join(artifacts, asset), extracted]);
+    return join(extracted, 'dist', 'ibos.mjs');
+  });
+}

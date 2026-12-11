@@ -1,6 +1,6 @@
 ---
 name: ibos-daily-report
-description: Use when someone wants to connect their iBOS account, read the Jadwal Harian report, or schedule daily iBOS departure reports in Codex.
+description: Use when someone wants to connect their iBOS account, work with iBOS admin sections or trip schedules, read Jadwal Harian, or schedule daily reports.
 ---
 
 # iBOS daily departures
@@ -9,13 +9,21 @@ Use `list_live_departures` for the user's daily iBOS departures, passenger count
 
 ## Connect the account
 
-1. Use a recent Codex desktop app with the plugin installed, Node.js 24 or newer, and [Ego Browser 2.2.1](https://lite.ego.app/) installed and onboarded. Both `node` and `ego-browser` need to be on the PATH used by Codex desktop. Launch or restart the desktop app after installing the plugin.
+1. Use a local host with the plugin installed and local MCP enabled. Install and onboard Ego Browser on the same computer. ZIP-based hosts need Node.js 24 or newer on the host's PATH. On macOS, the tool can find Ego Browser in `~/.local/bin/ego-browser` after a PATH lookup fails. [Ego Browser download](https://lite.ego.app/download)
 2. Have the user open [iBOS](https://ibos.id) in Ego Browser, sign in manually, and check they can open **Jadwal Harian**. Keep credentials and session material in the browser. Switching iBOS accounts means switching the signed-in browser session.
 3. On request, verify the connection with a live report in the current local chat. If sign-in expired, the origin differs, or the report layout cannot be verified, report the failure and have the user sign in again and confirm report access in Ego Browser. Use the fixed iBOS report source through the plugin. Keep business data in the report response or a local file the user requests.
+
+## iBOS administration
+
+Use `list_ibos_admin_sections` when the user asks what admin screens their signed-in account can open. A visible section does not establish permission to perform every action on that screen. Use `prepare_ibos_trip` for a single dated departure. Collect the requested date, WIB time, exact route and crew row labels, and optional description. The tool prepares the live form. Ask the user to review the draft, supply any remaining fields, and use **Save** in iBOS. Report the trip as saved only when the user or iBOS confirms it.
+
+For other iBOS operations, when the host provides local browser controls, use the user's signed-in browser and iBOS menus. Identify the requested record and action from the visible site, follow the host's approval and handoff rules, and verify the result in iBOS. Ask for the necessary details when the target or intended change is unclear. If the host has access only to the local MCP tools, use them for the supported workflows and guide the user to the relevant iBOS screen for other actions.
 
 ## Schedule only when requested
 
 Verify a live read with `list_live_departures` in the current chat before creating a schedule. Use the desktop scheduler for local execution. Use the run time and timezone the user gave, asking for either value only if it is missing. Use the user's local workspace and save a file only to a user-approved destination. Report the chosen schedule and destination after creating it. Resolve the bundled `dist/ibos.mjs` from the installed plugin directory and include its absolute path in the schedule when local shell access is available. That lets the local run call `node <absolute bundled path> report` if the MCP tool is unavailable in its context. Verify the file exists before including the path.
+
+In apps other than Codex Desktop, verify that the scheduler can reach the local MCP server before scheduling a report. A cloud job cannot assume access to the signed-in local browser session.
 
 Example request:
 
